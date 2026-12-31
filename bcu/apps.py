@@ -1,0 +1,105 @@
+"""Application routing hints. Only two local data adapters execute in this service."""
+
+from copy import deepcopy
+
+from ._comfy import comfy_json
+from ._vscode import vscode_snapshot
+
+__all__ = ["app_route", "comfy_json", "vscode_snapshot"]
+
+_ROUTES = {
+    "after_effects": {
+        "mode": "host_handoff",
+        "interface": "AfterEffectsMCP",
+        "probe": ["ae_project_info", "ae_list_items"],
+        "verify": ["ae_render_frame", "ae_review_motion", "ae_proof"],
+        "steps": [
+            "确认已有 MCP 已连接，读取工程和合成 ID，核对目标图层。",
+            "使用宿主提供的专用图层或关键帧工具。每次视觉改动后检查渲染帧。",
+            "涉及时间变化时复查运动，完成前检查合成。未授权时不覆盖工程。",
+        ],
+    },
+    "photoshop": {
+        "mode": "host_handoff",
+        "interface": "Photoshop MCP",
+        "probe": ["photoshop_list_documents", "photoshop_get_document_info", "photoshop_get_layers"],
+        "verify": ["photoshop_get_document_info", "photoshop_get_preview"],
+        "steps": [
+            "通过宿主现有 MCP 核对文档 ID、图层和画布。",
+            "优先指定文档和图层 ID。若操作要求激活窗口或弹出对话框，停在预览阶段。",
+            "再次检查文档与预览，只有明确授权才写入原文件。",
+        ],
+    },
+    "browser": {
+        "mode": "host_handoff",
+        "interface": "existing_browser_extension",
+        "probe": ["cua.listTabs", "cua.getTab"],
+        "verify": ["tab DOM or accessibility snapshot"],
+        "steps": [
+            "使用宿主已连接的浏览器扩展，按浏览器、标签页 ID 和目标网址确认范围。",
+            "在该标签页内按角色、名称或 DOM 定位操作。避免激活用户正在使用的窗口。",
+            "复查网址及目标元素状态，遇到需要人工接管的步骤时停止。",
+        ],
+    },
+    "vscode": {
+        "mode": "local_read_only",
+        "interface": "VS Code Extension API",
+        "probe": ["bcu_vscode_snapshot"],
+        "verify": ["status", "age_seconds", "expires_in_seconds"],
+        "steps": [
+            "用户通过配套扩展发布摘要，并在 MCP 环境中设置 BCU_VSCODE_SNAPSHOT。",
+            "只读取有效快照，核对 active 和 diagnostics。关闭或过期后不使用历史值。",
+            "此扩展不读取正文、不执行命令、不改动编辑器。",
+        ],
+    },
+    "comfyui": {
+        "mode": "local_copy_only",
+        "interface": "ComfyUI settings or workflow JSON",
+        "probe": ["bcu_comfy_json"],
+        "verify": ["source_sha256", "output_sha256", "changed_paths"],
+        "steps": [
+            "限定 BCU_COMFY_ROOT。用空 changes 查看当前文件可修改字段及源摘要。",
+            "通过 JSON Pointer 指定已有标量。先预览，再带源摘要另存为同目录新 JSON。",
+            "复核摘要和变更路径。工具不会加载配置、排队执行工作流或覆盖源文件。",
+        ],
+    },
+    "blender": {
+        "mode": "local_file_read_only",
+        "interface": "Blender Python API (bpy)",
+        "probe": ["bcu_blender_inspect"],
+        "live_project": {"mode": "host_handoff", "probe": ["bpy.data.scenes", "bpy.data.objects"]},
+        "verify": ["bpy.data.objects.get", "rendered preview"],
+        "steps": [
+            "离线检查时设置 BCU_BLENDER_EXE 和 BCU_BLENDER_ROOT，仅传入目录中的 .blend 文件名。",
+            "磁盘摘要不含未保存的编辑。当前工程须交给已授权的 Blender 集成读取。",
+            "优先使用 bpy.data 和对象属性，避免依赖前台区域、选择状态的操作。",
+            "复查对象数据或渲染预览，另存结果前确认目标。BCU 不执行任意 Python。",
+        ],
+    },
+}
+
+_ALIASES = {
+    "ae": "after_effects", "aftereffects": "after_effects", "adobeaftereffects": "after_effects",
+    "ps": "photoshop", "adobephotoshop": "photoshop",
+    "edge": "browser", "msedge": "browser", "chrome": "browser",
+    "code": "vscode", "visualstudiocode": "vscode", "comfy": "comfyui",
+}
+
+
+def app_route(app: str) -> dict:
+    """Describe preferred interfaces without contacting, activating or launching apps."""
+    if not isinstance(app, str):
+        raise ValueError("app must be a string")
+    key = app.strip().casefold().removesuffix(".exe")
+    key = "".join(c for c in key if c not in " _-")
+    key = _ALIASES.get(key, key)
+    if key == "all":
+        return {"routes": [app_route(name) for name in _ROUTES]}
+    if key not in _ROUTES:
+        raise ValueError("Unsupported app. Use all to list routes.")
+    return {
+        "app": key,
+        "availability": "not_checked",
+        "foreground_fallback": False,
+        **deepcopy(_ROUTES[key]),
+    }
