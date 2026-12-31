@@ -1,0 +1,4 @@
+interface:
+  display_name: "Better Computer Use"
+  short_description: "Control Windows apps in the background without global input"
+  default_prompt: "Use $better-computer-use to inspect the target and choose a background method."

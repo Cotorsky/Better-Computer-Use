@@ -1,0 +1,23 @@
+{
+  "name": "better-computer-use-status",
+  "displayName": "Better Computer Use Status",
+  "description": "Opt in to a short-lived local VS Code status summary for Better Computer Use.",
+  "publisher": "better-computer-use",
+  "version": "0.1.0",
+  "private": true,
+  "engines": { "vscode": "^1.85.0" },
+  "extensionKind": ["ui"],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false },
+    "virtualWorkspaces": { "supported": false }
+  },
+  "contributes": {
+    "commands": [
+      { "command": "bcu.publishSnapshot", "title": "BCU: Publish One Status Snapshot" },
+      { "command": "bcu.startLive", "title": "BCU: Start Live Status for This Window" },
+      { "command": "bcu.stop", "title": "BCU: Stop Sharing Status" }
+    ]
+  },
+  "scripts": { "test": "node --test status.test.js" }
+}

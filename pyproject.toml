@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "better-computer-use"
+version = "0.1.0.dev1"
+description = "Background-first Windows tools for Codex"
+requires-python = ">=3.11"
+dependencies = ["mcp>=1.12,<3", "Pillow>=10.3", "pywin32>=306; sys_platform=='win32'"]
+
+[project.scripts]
+better-computer-use = "bcu.server:main"
+
+[tool.setuptools]
+packages = ["bcu"]
+
+[tool.setuptools.package-data]
+bcu = ["*.ps1", "*.cs", "*.json"]

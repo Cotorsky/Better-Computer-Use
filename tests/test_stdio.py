@@ -1,0 +1,56 @@
+"""End-to-end test with the SDK, using a fresh local stdio process."""
+import asyncio
+import json
+import tempfile
+from pathlib import Path
+import sys
+import unittest
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+
+async def check(folder):
+    source = Path(folder) / "comfy.settings.json"
+    source.write_text('{"Comfy.Theme":"test"}', encoding="utf8")
+    args = StdioServerParameters(command=sys.executable, args=["-m", "bcu.server"],
+                                 env={"BCU_ALLOW_ACTIONS": "", "BCU_CAPTURE": "0",
+                                      "BCU_COMFY_ROOT": folder, "BCU_VSCODE_SNAPSHOT": ""})
+    async with stdio_client(args) as (reader, writer):
+        async with ClientSession(reader, writer) as client:
+            await client.initialize()
+            names = {t.name for t in (await client.list_tools()).tools}
+            assert {"bcu_snapshot", "bcu_system_preview", "bcu_route"} <= names
+
+            async def call(name, **kwargs):
+                out = await client.call_tool("bcu_" + name, kwargs)
+                assert not getattr(out, "is_error", getattr(out, "isError", False)), name
+                return json.loads(out.content[0].text)
+
+            caps = await call("capabilities")
+            assert not caps["enabled_writes"] and not caps["global_input"]
+            assert not (await call("system_read", action="media.next"))["ok"]
+            assert not (await call("system_apply", plan="invalid"))["ok"]
+            assert not (await call("snapshot", binding="invalid"))["ok"]
+            preview = await call("system_preview", action="volume.set", params={"percent": 25})
+            assert preview["ok"] and "plan" not in preview
+            assert (await call("system_read", action="capabilities"))["ok"]
+            assert (await call("route", app="browser"))["mode"] == "host_handoff"
+            assert len((await call("route", app="all"))["routes"]) == 6
+            assert not (await call("inspect_controls", binding="expired"))["ok"]
+            assert not (await call("vscode_snapshot"))["ok"]
+            assert not (await call("blender_inspect", file="../demo.blend"))["ok"]
+            changes = {"/Comfy.Theme": "新主题"}
+            preview = await call("comfy_json", source=source.name, changes=changes)
+            export = await call("comfy_json", source=source.name, changes=changes,
+                                destination="changed.json", expected_sha256=preview["source_sha256"])
+            assert export["exported"] and export["output_sha256"] == preview["output_sha256"]
+            assert json.loads((source.parent / "changed.json").read_text("utf8"))["Comfy.Theme"] == "新主题"
+            assert source.read_text("utf8") == '{"Comfy.Theme":"test"}'
+            assert not (await call("comfy_json", source="sample.json", changes={},
+                                   destination="new.json"))["ok"]
+
+
+class TransportTest(unittest.TestCase):
+    def test_stdio(self):
+        with tempfile.TemporaryDirectory() as folder:
+            asyncio.run(asyncio.wait_for(check(folder), timeout=30))
