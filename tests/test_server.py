@@ -17,7 +17,7 @@ class BoundaryTests(unittest.TestCase):
             output = server.bcu_snapshot("window", 320)
         self.assertEqual(output.type, "image")
         self.assertEqual(output.data, "YWJj")
-        capture.assert_called_once_with("window", max_width=320)
+        capture.assert_called_once_with("window", max_width=320, backend="printwindow", timeout_ms=3000)
 
     @patch("bcu.system._run_native")
     def test_write_plan_is_never_a_read(self, native):

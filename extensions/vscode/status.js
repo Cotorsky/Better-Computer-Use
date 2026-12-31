@@ -4,25 +4,53 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 
+function emptyCounts() {
+  return { error: 0, warning: 0, information: 0, hint: 0 };
+}
+
+function countBySeverity(api, items) {
+  const counts = emptyCounts();
+  for (const item of items) {
+    switch (item.severity) {
+      case api.DiagnosticSeverity.Error: counts.error++; break;
+      case api.DiagnosticSeverity.Warning: counts.warning++; break;
+      case api.DiagnosticSeverity.Information: counts.information++; break;
+      case api.DiagnosticSeverity.Hint: counts.hint++; break;
+    }
+  }
+  return counts;
+}
+
+function workspaceDiagnostics(api) {
+  const totals = emptyCounts();
+  const files = emptyCounts();
+  let affected = 0;
+  // Only aggregate known diagnostics. Do not open documents or start a workspace scan.
+  for (const [uri, items] of api.languages.getDiagnostics()) {
+    if (uri.scheme !== "file" || !api.workspace.getWorkspaceFolder(uri)) continue;
+    const counts = countBySeverity(api, items);
+    if (!Object.values(counts).some(Boolean)) continue;
+    affected++;
+    for (const severity of Object.keys(totals)) {
+      totals[severity] += counts[severity];
+      if (counts[severity] > 0) files[severity]++;
+    }
+  }
+  return { affected_files: affected, totals, files_by_severity: files };
+}
+
 function snapshot(api, mode, now = Date.now()) {
-  const state = { schema: "bcu.vscode.1", mode, updated_ms: now };
+  const state = { schema: "bcu.vscode.2", mode, updated_ms: now };
   if (mode === "stopped") return state;
   if (!api.workspace.isTrusted || api.env.remoteName) throw new Error("Local trusted workspace required");
   state.workspace_folders = api.workspace.workspaceFolders?.length ?? 0;
+  state.workspace_diagnostics = workspaceDiagnostics(api);
   state.visible_editors = api.window.visibleTextEditors.length;
   state.active = null;
   const editor = api.window.activeTextEditor;
   if (!editor) return state;
   const document = editor.document;
-  const diagnostics = { error: 0, warning: 0, information: 0, hint: 0 };
-  for (const item of api.languages.getDiagnostics(document.uri)) {
-    switch (item.severity) {
-      case api.DiagnosticSeverity.Error: diagnostics.error++; break;
-      case api.DiagnosticSeverity.Warning: diagnostics.warning++; break;
-      case api.DiagnosticSeverity.Information: diagnostics.information++; break;
-      case api.DiagnosticSeverity.Hint: diagnostics.hint++; break;
-    }
-  }
+  const diagnostics = countBySeverity(api, api.languages.getDiagnostics(document.uri));
   state.active = {
     language: /^[a-zA-Z0-9_.+#-]{1,64}$/.test(document.languageId) ? document.languageId : "other",
     dirty: document.isDirty,

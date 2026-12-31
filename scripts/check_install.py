@@ -18,6 +18,7 @@ args = ["-I", "-m", "bcu.server"]
 BCU_ALLOW_ACTIONS = ""
 BCU_CAPTURE = "0"
 BCU_COMFY_ROOT = ""
+BCU_EXCEL_ROOT = ""
 BCU_BLENDER_EXE = ""
 BCU_BLENDER_ROOT = ""
 BCU_VSCODE_SNAPSHOT = ""

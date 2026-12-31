@@ -186,6 +186,20 @@ class DesktopTests(unittest.TestCase):
             self.assertTrue(desktop.release_window(token)["released"])
             self.assertNotEqual(token, self.bind())
 
+    def test_wgc_routing_is_explicit_and_window_scoped(self):
+        from PIL import Image
+        from bcu.wgc import WgcError
+        image = Image.new("RGB", (100, 80))
+        image.putpixel((12, 8), (12, 34, 56))
+        token = self.bind()
+        with patch("bcu.wgc.capture_window", return_value=image) as grab, patch.object(desktop, "_run_worker") as other:
+            self.assertError(desktop.snapshot(token, backend="screen"), "INVALID_ARGUMENT")
+            self.assertEqual(desktop.snapshot(token, backend="wgc")["method"], "Windows.Graphics.Capture")
+            grab.assert_called_once_with(101, 20, 3.0)
+            grab.side_effect = WgcError("WGC_TIMEOUT")
+            self.assertError(desktop.snapshot(token, backend="wgc"), "WGC_TIMEOUT")
+            other.assert_not_called()
+
     def test_busy_worker_returns_without_capture(self):
         with patch.object(desktop, "_CAPTURES", desktop.threading.BoundedSemaphore(0)):
             self.assertError(desktop.snapshot(self.bind()), "CAPTURE_BUSY")

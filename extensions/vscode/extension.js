@@ -40,7 +40,7 @@ function activate(context) {
     const accept = "Share status";
     const choice = await vscode.window.showInformationMessage(
       "Publish editor status locally every 10 seconds until stopped or this window closes?",
-      { modal: true, detail: "Shares language, line and column, unsaved state, and counts. Excludes source, file names and diagnostic messages." },
+      { modal: true, detail: "Shares language, cursor position, unsaved state, and editor and workspace diagnostic counts. Excludes source, file names and diagnostic messages." },
       accept
     );
     if (choice !== accept) return;

@@ -1,6 +1,8 @@
 __pycache__/
 *.py[cod]
 .venv/
+.wgc-venv/
+workspace/
 *.egg-info/
 dist/
 build/

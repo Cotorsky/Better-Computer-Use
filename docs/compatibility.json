@@ -1,0 +1,136 @@
+{
+  "version": "0.2.0.dev1",
+  "scope": "test evidence only; no automatic permissions",
+  "records": [
+    {
+      "app": "excel",
+      "method": "DispatchEx",
+      "evidence": "live_fixture",
+      "verified": [
+        "new_values_xlsx",
+        "reopen_compare",
+        "foreground_events_zero"
+      ],
+      "excluded": [
+        "existing_workbook",
+        "formulas"
+      ]
+    },
+    {
+      "app": "blender",
+      "version": "5.2.1 LTS",
+      "method": "bpy",
+      "evidence": "live_fixture",
+      "verified": [
+        "library_summary",
+        "static_local_xyz_copy",
+        "reopen_compare",
+        "source_hash_unchanged",
+        "foreground_events_zero"
+      ],
+      "excluded": [
+        "unsaved_project",
+        "animation",
+        "linked_libraries"
+      ]
+    },
+    {
+      "app": "vscode",
+      "version": "1.151.1",
+      "method": "Extension API",
+      "evidence": "isolated_extension_host",
+      "verified": [
+        "activation",
+        "diagnostics_1_to_0",
+        "stop"
+      ],
+      "excluded": [
+        "daily_profile",
+        "live_timer_in_host"
+      ]
+    },
+    {
+      "app": "comfyui",
+      "method": "JSON Pointer",
+      "evidence": "synthetic_file",
+      "verified": [
+        "preview",
+        "new_copy",
+        "unchanged_source"
+      ],
+      "excluded": [
+        "queue_execution"
+      ]
+    },
+    {
+      "app": "browser",
+      "method": "host_handoff",
+      "evidence": "route_only",
+      "verified": [
+        "routing"
+      ],
+      "excluded": [
+        "live_app"
+      ]
+    },
+    {
+      "app": "after_effects",
+      "method": "host_handoff",
+      "evidence": "route_only",
+      "verified": [
+        "routing"
+      ],
+      "excluded": [
+        "live_app"
+      ]
+    },
+    {
+      "app": "photoshop",
+      "method": "host_handoff",
+      "evidence": "route_only",
+      "verified": [
+        "routing"
+      ],
+      "excluded": [
+        "live_app"
+      ]
+    },
+    {
+      "app": "win32_fixture",
+      "method": "WM_COMMAND",
+      "evidence": "live_fixture",
+      "verified": [
+        "text",
+        "button_handler"
+      ],
+      "excluded": [
+        "generic_click",
+        "BM_CLICK"
+      ]
+    },
+    {
+      "app": "win32_fixture",
+      "method": "PrintWindow / WGC",
+      "evidence": "live_fixture",
+      "verified": [
+        "offscreen_sample"
+      ],
+      "excluded": [
+        "full_occlusion",
+        "protected_window"
+      ]
+    },
+    {
+      "app": "audio",
+      "method": "Core Audio",
+      "evidence": "read_only_live",
+      "verified": [
+        "master_read",
+        "session_read"
+      ],
+      "excluded": [
+        "live_changes"
+      ]
+    }
+  ]
+}

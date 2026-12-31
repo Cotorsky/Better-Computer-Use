@@ -17,6 +17,9 @@ ACTIONS = {
     "volume.get": {},
     "volume.set": {"percent": "0..100"},
     "volume.mute": {"muted": "bool"},
+    "audio.sessions": {},
+    "audio.set": {"session": "id from audio.sessions", "percent": "0..100"},
+    "audio.mute": {"session": "id from audio.sessions", "muted": "bool"},
     "media.status": {"app?": "source app id"},
     **{f"media.{op}": {"app?": "source app id"} for op in
        ("play", "pause", "toggle", "next", "previous")},
@@ -28,7 +31,7 @@ ACTIONS = {
     "wifi.connect": {"interface": "GUID from wifi.list", "profile": "saved profile",
                      "allow_disconnect?": "bool (required true for apply)"},
 }
-READ_ONLY = frozenset({"capabilities", "volume.get", "media.status", "brightness.list",
+READ_ONLY = frozenset({"capabilities", "volume.get", "audio.sessions", "media.status", "brightness.list",
                        "input.list", "wifi.list"})
 
 
@@ -58,6 +61,8 @@ def _validate(action: str, params: dict, apply: bool) -> None:
                 raise ValueError("Expected canonical interface GUID.")
         elif key == "layout" and not re.fullmatch(r"[0-9a-fA-F]{8}", value):
             raise ValueError("Expected an 8-digit hexadecimal layout.")
+        elif key == "session" and not re.fullmatch(r"audio:[a-f0-9]{32}", value):
+            raise ValueError("Use an exact session id returned by audio.sessions.")
         elif key == "profile" and len(value.encode("utf-16-le")) > 510:
             raise ValueError("Profile name too long.")
         elif key == "monitor" and not re.fullmatch(r"(?:ddc|wmi|vcp):[a-f0-9]{24}", value):

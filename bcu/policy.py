@@ -6,9 +6,9 @@ import secrets
 from threading import Lock
 import time
 
-READS = {"capabilities", "volume.get", "media.status", "brightness.list",
+READS = {"capabilities", "volume.get", "audio.sessions", "media.status", "brightness.list",
          "wifi.list", "input.list"}
-WRITES = {"volume.set", "volume.mute", "brightness.set", "media.play",
+WRITES = {"volume.set", "volume.mute", "audio.set", "audio.mute", "brightness.set", "media.play",
           "media.pause", "media.next", "media.previous", "media.toggle",
           "wifi.connect", "input.set"}
 

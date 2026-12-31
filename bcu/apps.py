@@ -45,10 +45,10 @@ _ROUTES = {
         "mode": "local_read_only",
         "interface": "VS Code Extension API",
         "probe": ["bcu_vscode_snapshot"],
-        "verify": ["status", "age_seconds", "expires_in_seconds"],
+        "verify": ["status", "age_seconds", "expires_in_seconds", "workspace_diagnostics"],
         "steps": [
             "用户通过配套扩展发布摘要，并在 MCP 环境中设置 BCU_VSCODE_SNAPSHOT。",
-            "只读取有效快照，核对 active 和 diagnostics。关闭或过期后不使用历史值。",
+            "只读取有效快照，核对 active 和 workspace_diagnostics。计数仅涵盖编辑器已报告的问题。",
             "此扩展不读取正文、不执行命令、不改动编辑器。",
         ],
     },
@@ -63,14 +63,25 @@ _ROUTES = {
             "复核摘要和变更路径。工具不会加载配置、排队执行工作流或覆盖源文件。",
         ],
     },
+    "excel": {
+        "mode": "local_new_file_only",
+        "interface": "Excel COM",
+        "probe": ["bcu_excel_create"],
+        "verify": ["verified", "foreground_changes_seen", "output_sha256"],
+        "steps": [
+            "先传入二维纯值数组进行预览。授权后使用 data_sha256 作为 expected_sha256，在 BCU_EXCEL_ROOT 下新建 .xlsx。",
+            "不接受公式、不接管当前 Excel、不修改已有工作簿。回读失败时不发布文件。"
+        ],
+    },
     "blender": {
-        "mode": "local_file_read_only",
+        "mode": "local_copy_only",
         "interface": "Blender Python API (bpy)",
-        "probe": ["bcu_blender_inspect"],
+        "probe": ["bcu_blender_inspect", "bcu_blender_location"],
         "live_project": {"mode": "host_handoff", "probe": ["bpy.data.scenes", "bpy.data.objects"]},
         "verify": ["bpy.data.objects.get", "rendered preview"],
         "steps": [
             "离线检查时设置 BCU_BLENDER_EXE 和 BCU_BLENDER_ROOT，仅传入目录中的 .blend 文件名。",
+            "移动对象时先预览本地坐标，再用源文件摘要另存为新的 .blend 文件并验证。",
             "磁盘摘要不含未保存的编辑。当前工程须交给已授权的 Blender 集成读取。",
             "优先使用 bpy.data 和对象属性，避免依赖前台区域、选择状态的操作。",
             "复查对象数据或渲染预览，另存结果前确认目标。BCU 不执行任意 Python。",

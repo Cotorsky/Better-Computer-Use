@@ -249,15 +249,24 @@ def _children(window, limit):
     }
 
 
-def snapshot(binding: str, max_width: int = 1280, timeout_ms: int = 3000) -> dict:
+def snapshot(binding: str, max_width: int = 1280, timeout_ms: int = 3000,
+             backend: str = "printwindow") -> dict:
     """Ask only the bound window to paint. Never substitute a desktop crop."""
-    if not _integer(max_width, 64, 2048) or not _integer(timeout_ms, 250, 10000):
+    if (not _integer(max_width, 64, 2048) or not _integer(timeout_ms, 250, 10000)
+            or backend not in ("printwindow", "wgc")):
         return _error("INVALID_ARGUMENT")
 
     def capture(window):
         if not _CAPTURES.acquire(blocking=False):
             return _error("CAPTURE_BUSY")
         try:
+            if backend == "wgc":
+                from .wgc import capture_window, WgcError
+                try:
+                    image = capture_window(window.hwnd, window.pid, timeout_ms / 1000)
+                except WgcError as exc:
+                    return _error(exc.code)
+                return _encode_frame(image, max_width, "Windows.Graphics.Capture")
             return _run_worker("capture", [asdict(window), max_width], timeout_ms / 1000)
         finally:
             _CAPTURES.release()
@@ -323,6 +332,12 @@ def _capture(window, max_width):
         if bitmap:
             gui.DeleteObject(bitmap)
         gui.DeleteDC(mem)
+    return _encode_frame(image, max_width, "PrintWindow")
+
+
+def _encode_frame(image, max_width, method):
+    from PIL import Image
+    width, height = image.size
     if all(lo == hi for lo, hi in image.getextrema()):
         return _error("BLANK_FRAME")
     image.thumbnail((max_width, 2048), Image.Resampling.LANCZOS)
@@ -331,7 +346,7 @@ def _capture(window, max_width):
     if buffer.tell() > 4 * 1024 * 1024:
         return _error("FRAME_TOO_LARGE_REDUCE_WIDTH")
     return {
-        "ok": True, "method": "PrintWindow", "width": image.width, "height": image.height,
+        "ok": True, "method": method, "width": image.width, "height": image.height,
         "source_width": width, "source_height": height,
         "png_base64": base64.b64encode(buffer.getvalue()).decode("ascii"),
     }

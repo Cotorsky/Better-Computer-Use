@@ -6,6 +6,8 @@ import time
 
 from ._appfiles import configured_path, read_json_bytes
 
+_SEVERITIES = ("error", "warning", "information", "hint")
+
 
 def _count(value, minimum=0):
     if type(value) is not int or not minimum <= value <= 2**31 - 1:
@@ -13,12 +15,33 @@ def _count(value, minimum=0):
     return value
 
 
+def _counts(data):
+    return {key: _count(data[key]) for key in _SEVERITIES}
+
+
+def _workspace(data):
+    total = _counts(data["totals"])
+    files = _counts(data["files_by_severity"])
+    affected = _count(data["affected_files"])
+    if (affected > sum(files.values()) or any(
+            files[k] > min(affected, total[k]) or bool(files[k]) != bool(total[k])
+            for k in _SEVERITIES)):
+        raise ValueError("Inconsistent VS Code diagnostic counters")
+    return {
+        "coverage": "reported_only",
+        "highest_severity": next((k for k in _SEVERITIES if total[k]), None),
+        "affected_files": affected,
+        "totals": total,
+        "files_by_severity": files,
+    }
+
+
 def vscode_snapshot() -> dict:
     """Read an opted-in local extension snapshot. Never return stale editor state."""
     path = configured_path("BCU_VSCODE_SNAPSHOT")
     try:
         data = json.loads(read_json_bytes(path, 8192).decode("utf-8"))
-        if data["schema"] != "bcu.vscode.1":
+        if data["schema"] not in ("bcu.vscode.1", "bcu.vscode.2"):
             raise ValueError("Unknown VS Code snapshot format")
         mode = data["mode"]
         if mode == "stopped":
@@ -34,6 +57,9 @@ def vscode_snapshot() -> dict:
             return {**result, "status": "expired"}
         result.update(status="fresh", visible_editors=_count(data["visible_editors"]),
                       workspace_folders=_count(data["workspace_folders"]), active=None)
+        result["workspace_diagnostics"] = (
+            _workspace(data["workspace_diagnostics"]) if data["schema"] == "bcu.vscode.2" else None
+        )
         active = data["active"]
         if active is not None:
             if (type(active["dirty"]) is not bool
@@ -43,8 +69,7 @@ def vscode_snapshot() -> dict:
                 "language": active["language"], "dirty": active["dirty"],
                 "lines": _count(active["lines"], 1), "line": _count(active["line"], 1),
                 "column": _count(active["column"], 1),
-                "diagnostics": {k: _count(active["diagnostics"][k])
-                                for k in ("error", "warning", "information", "hint")},
+                "diagnostics": _counts(active["diagnostics"]),
             }
         return result
     except (KeyError, OSError, TypeError, RecursionError, UnicodeError, json.JSONDecodeError):

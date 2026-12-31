@@ -1,0 +1,22 @@
+import unittest
+from pathlib import Path
+import tomllib
+from scripts.register import change, config_text, AUDIO
+from bcu.policy import WRITES
+
+
+class RegistrationTests(unittest.TestCase):
+    def test_idempotent_removal_preserves_other_edits(self):
+        for raw in (b"", b"\xef\xbb\xbf# ok\r\n", b'[mcp_servers.other]\r\ncommand="x"'):
+            block = config_text("python", Path("测试"), audio=True)
+            cfg = change(raw, block, False)
+            with self.assertRaises(ValueError):
+                change(cfg, block, False)
+            later = b"\n[features]\nexample=true\n"
+            self.assertEqual(change(cfg + later, "", True), raw + later)
+
+    def test_opt_in(self):
+        defaults = tomllib.loads(config_text("python", Path(".")))["mcp_servers"]["bcu"]["env"]
+        self.assertEqual(defaults["BCU_ALLOW_ACTIONS"], "")
+        self.assertEqual(defaults["BCU_CAPTURE"], "0")
+        self.assertEqual(set(AUDIO.split(",")), WRITES - {"wifi.connect", "input.set", "brightness.set"})

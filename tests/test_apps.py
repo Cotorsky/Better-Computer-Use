@@ -13,7 +13,8 @@ from bcu.apps import app_route, comfy_json, vscode_snapshot
 class Routes(unittest.TestCase):
     def test_known_hosts_and_modes(self):
         routes = app_route("all")["routes"]
-        self.assertEqual(6, len(routes))
+        self.assertEqual(7, len(routes))
+        self.assertEqual("local_new_file_only", app_route("Excel.exe")["mode"])
         self.assertEqual(3, sum(r["mode"] == "host_handoff" for r in routes))
         self.assertEqual("host_handoff", app_route("blender")["live_project"]["mode"])
         self.assertFalse(any(r["foreground_fallback"] for r in routes))
@@ -138,6 +139,37 @@ class FileAdapters(unittest.TestCase):
         self.assertEqual("fresh", result["status"])
         self.assertNotIn("secret", str(result))
         self.assertEqual(2, result["active"]["diagnostics"]["warning"])
+        self.assertIsNone(result["workspace_diagnostics"])
+
+    def test_workspace_snapshot_aggregates_and_rejects_inconsistent_counts(self):
+        self._save("live", 1)
+        data = json.loads(self.snapshot.read_bytes())
+        data["schema"] = "bcu.vscode.2"
+        data["workspace_diagnostics"] = {
+            "affected_files": 2, "file": "secret path",
+            "totals": dict(error=0, warning=4, information=1, hint=0, sample="secret"),
+            "files_by_severity": dict(error=0, warning=2, information=1, hint=0),
+        }
+        self.snapshot.write_text(json.dumps(data), encoding="utf-8")
+        report = vscode_snapshot()["workspace_diagnostics"]
+        self.assertNotIn("secret", str(report))
+        self.assertEqual("warning", report["highest_severity"])
+        self.assertEqual(2, report["files_by_severity"]["warning"])
+        self.assertEqual(4, report["totals"]["warning"])
+        self.assertEqual("reported_only", report["coverage"])
+        data["workspace_diagnostics"]["affected_files"] = 1
+        self.snapshot.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Inconsistent"):
+            vscode_snapshot()
+
+    def test_workspace_diagnostics_expire_and_hide_totals(self):
+        self._save("manual", 301)
+        data = json.loads(self.snapshot.read_bytes())
+        data.update(schema="bcu.vscode.2", workspace_diagnostics={"private": "secret"})
+        self.snapshot.write_text(json.dumps(data), encoding="utf-8")
+        result = vscode_snapshot()
+        self.assertEqual("expired", result["status"])
+        self.assertNotIn("workspace_diagnostics", result)
 
     def test_stale_snapshot_never_returns_editor_metadata(self):
         for mode, age in (("live", 30), ("manual", 300), ("stopped", 0)):

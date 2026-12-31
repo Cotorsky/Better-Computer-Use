@@ -14,7 +14,7 @@ async def probe():
             await client.initialize()
             tools = await client.list_tools()
             print("MCP tools:", len(tools.tools))
-            for name, key in [("volume.get", None), ("media.status", "apps"),
+            for name, key in [("volume.get", None), ("audio.sessions", "sessions"), ("media.status", "apps"),
                               ("brightness.list", "monitors"), ("input.list", "layouts"),
                               ("wifi.list", "interfaces")]:
                 out = await client.call_tool("bcu_system_read", {"action": name})

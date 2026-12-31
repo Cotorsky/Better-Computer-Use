@@ -3,7 +3,7 @@
   "displayName": "Better Computer Use Status",
   "description": "Opt in to a short-lived local VS Code status summary for Better Computer Use.",
   "publisher": "better-computer-use",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "engines": { "vscode": "^1.85.0" },
   "extensionKind": ["ui"],

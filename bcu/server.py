@@ -29,6 +29,7 @@ def bcu_capabilities() -> dict:
             "system_reads": sorted(READS), "system_previews": sorted(WRITES),
             "enabled_writes": sorted(plans.enabled()),
             "snapshot_enabled": os.getenv("BCU_CAPTURE") == "1",
+            "excel_export_configured": bool(os.getenv("BCU_EXCEL_ROOT")),
             "blender_configured": bool(os.getenv("BCU_BLENDER_ROOT") and os.getenv("BCU_BLENDER_EXE")),
             "comfy_root_configured": bool(os.getenv("BCU_COMFY_ROOT")),
             "vscode_snapshot_configured": bool(os.getenv("BCU_VSCODE_SNAPSHOT"))}
@@ -36,12 +37,27 @@ def bcu_capabilities() -> dict:
 
 @server.tool()
 def bcu_route(app: str = "all") -> dict:
-    """Choose after_effects, photoshop, browser, vscode, comfyui or blender. Guidance only."""
+    """Choose after_effects, photoshop, browser, vscode, comfyui, excel or blender. Guidance only."""
     from .apps import app_route
     try:
         return app_route(app)
     except ValueError as exc:
         return denied(str(exc))
+
+
+@server.tool()
+def bcu_excel_create(rows: list[list[Any]], destination: str = "", expected_sha256: str = "") -> dict:
+    """Preview a rectangular table of plain values. Export to NEW .xlsx using data_sha256 in BCU_EXCEL_ROOT. Never opens user workbooks."""
+    from .excel import new_workbook
+    return new_workbook(rows, destination, expected_sha256)
+
+
+@server.tool()
+def bcu_blender_location(source: str, object_name: str, location: list[float],
+                         destination: str = "", expected_sha256: str = "") -> dict:
+    """Preview a saved Blender object's local XYZ translation. Use source hash to export a NEW verified .blend only."""
+    from .real_probe import blender_location
+    return blender_location(source, object_name, location, destination, expected_sha256)
 
 
 @server.tool()
@@ -76,7 +92,7 @@ def bcu_vscode_snapshot() -> dict:
 
 @server.tool()
 def bcu_system_read(action: str, params: dict[str, Any] | None = None) -> dict:
-    """Read capabilities, volume.get, media.status, brightness.list, wifi.list or input.list."""
+    """Read capabilities, volume.get, audio.sessions, media.status, brightness.list, wifi.list or input.list."""
     if action not in READS:
         return denied("UNKNOWN_READ")
     return _system(action, params or {})
@@ -84,7 +100,7 @@ def bcu_system_read(action: str, params: dict[str, Any] | None = None) -> dict:
 
 @server.tool()
 def bcu_system_preview(action: str, params: dict[str, Any]) -> dict:
-    """Validate syntax only. volume.set {percent}, volume.mute {muted}, media.play/pause/next/previous/toggle {app?}, brightness.set {monitor,percent}, wifi.connect {interface,profile,allow_disconnect}, input.set {hwnd,pid,layout}. Never supply passwords."""
+    """Validate syntax only. audio.set {session,percent}, audio.mute {session,muted}, volume.set {percent}, volume.mute {muted}, media.play/pause/next/previous/toggle {app?}, brightness.set {monitor,percent}, wifi.connect {interface,profile,allow_disconnect}, input.set {hwnd,pid,layout}. Never supply passwords."""
     return plans.preview(action, params)
 
 
@@ -109,12 +125,13 @@ def bcu_bind(hwnd: int, pid: int) -> dict:
 
 
 @server.tool(structured_output=False)
-def bcu_snapshot(binding: str, max_width: int = 1280):
-    """Capture one authorized window only when BCU_CAPTURE=1. No desktop fallback."""
+def bcu_snapshot(binding: str, max_width: int = 1280, backend: str = "printwindow"):
+    """Capture one authorized window when BCU_CAPTURE=1. Choose printwindow or wgc. No desktop fallback."""
     if os.getenv("BCU_CAPTURE") != "1":
         return denied("CAPTURE_DISABLED")
     from .desktop import snapshot
-    result = snapshot(binding, max_width=max_width)
+    result = snapshot(binding, max_width=max_width, backend=backend,
+                      timeout_ms=5000 if backend == "wgc" else 3000)
     if not result.get("ok"):
         return result
     return ImageContent(type="image", data=result["png_base64"], mimeType="image/png")

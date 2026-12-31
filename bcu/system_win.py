@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import ctypes as c
 from ctypes import wintypes as w
 import hashlib
@@ -51,11 +51,22 @@ def guid(value):
     return GUID.from_buffer_copy(uuid.UUID(value).bytes_le)
 
 
-def _com(obj, slot, *argtypes):
+def _invoke_com(obj, slot, *argtypes):
     # COM IUnknown slots 0..2 precede interface-specific members.
     address = c.cast(obj, c.POINTER(c.POINTER(PTR)))[0][slot]
     function = c.WINFUNCTYPE(c.c_long, PTR, *argtypes)(address)
-    return lambda *args: check(function(obj, *args), f"CoreAudio COM slot {slot}")
+    return lambda *args: function(obj, *args)
+
+
+def _com(obj, slot, *argtypes):
+    call = _invoke_com(obj, slot, *argtypes)
+    return lambda *args: check(call(*args), f"CoreAudio COM slot {slot}")
+
+
+def _release(obj):
+    if obj.value:
+        table = c.cast(obj, c.POINTER(c.POINTER(PTR)))[0]
+        c.WINFUNCTYPE(UINT, PTR)(table[2])(obj)
 
 
 @contextmanager
@@ -75,24 +86,24 @@ def _endpoint():
         _com(enumerator, 4, UINT, UINT, HP)(0, 1, c.byref(device))
         _com(device, 3, PTR, UINT, PTR, HP)(
             guid("5cdf2c82-841e-4546-9722-0cf74078229a"), 1, None, c.byref(endpoint))
-        yield endpoint
+        yield device, endpoint
     finally:
         for obj in (endpoint, device, enumerator):
-            if obj.value:
-                table = c.cast(obj, c.POINTER(c.POINTER(PTR)))[0]
-                c.WINFUNCTYPE(UINT, PTR)(table[2])(obj)
+            _release(obj)
         bind(ole, "CoUninitialize", None)()
 
 
-def volume(op, params):
-    with _endpoint() as endpoint:
-        def read():
-            value, mute = c.c_float(), w.BOOL()
-            _com(endpoint, 9, c.POINTER(c.c_float))(c.byref(value))
-            _com(endpoint, 15, c.POINTER(w.BOOL))(c.byref(mute))
-            return {"percent": round(value.value * 100, 2), "muted": bool(mute.value)}
+def _levels(interface, *, endpoint=False):
+    # IAudioEndpointVolume and ISimpleAudioVolume have different vtable layouts.
+    value, mute = c.c_float(), w.BOOL()
+    _com(interface, 9 if endpoint else 4, c.POINTER(c.c_float))(c.byref(value))
+    _com(interface, 15 if endpoint else 6, c.POINTER(w.BOOL))(c.byref(mute))
+    return {"percent": round(value.value * 100, 2), "muted": bool(mute.value)}
 
-        before = read()
+
+def volume(op, params):
+    with _endpoint() as (_, endpoint):
+        before = _levels(endpoint, endpoint=True)
         if op == "get":
             return {"ok": True, **before}
         if op == "set":
@@ -101,11 +112,134 @@ def volume(op, params):
             _com(endpoint, 14, w.BOOL, PTR)(params["muted"], None)
         else:
             raise NativeError("invalid_action", "Unsupported audio operation.")
-        after = read()
+        after = _levels(endpoint, endpoint=True)
         matches = (abs(after["percent"] - params["percent"]) <= 0.5
                    and after["muted"] == before["muted"]) if op == "set" else (
                       after["muted"] == params["muted"])
         return verified(matches, before=before, **after)
+
+
+def _com_id(obj, slot):
+    value = PTR()
+    _com(obj, slot, HP)(c.byref(value))
+    if not value.value:
+        raise NativeError("missing_identity", "Missing Core Audio identifier.")
+    try:
+        return c.wstring_at(value.value)
+    finally:
+        bind(c.WinDLL("ole32"), "CoTaskMemFree", None, PTR)(value)
+
+
+def _app_name(pid):
+    if not pid:
+        return None
+    kernel = c.WinDLL("kernel32")
+    process = bind(kernel, "OpenProcess", PTR, UINT, w.BOOL, UINT)(0x1000, False, pid)
+    if not process:
+        return None
+    try:
+        size = UINT(32768)
+        filename = c.create_unicode_buffer(size.value)
+        query = bind(kernel, "QueryFullProcessImageNameW", w.BOOL, PTR, UINT, w.LPWSTR, U32P)
+        if query(process, 0, filename, c.byref(size)):
+            return Path(filename.value).name
+        return None
+    finally:
+        bind(kernel, "CloseHandle", w.BOOL, PTR)(process)
+
+
+def _session_key(device_id, instance_id):
+    # The raw instance id can contain a full executable path. Never expose it.
+    token = json.dumps([device_id, instance_id]).encode("ascii")
+    return "audio:" + hashlib.sha256(token).hexdigest()[:32]
+
+
+@contextmanager
+def _sessions(device, device_id):
+    """Keep exact COM interfaces alive for this action; never reopen by process ID."""
+    with ExitStack() as stack:
+        def new_interface():
+            ptr = PTR()
+            stack.callback(_release, ptr)
+            return ptr
+
+        # IMMDevice.Activate(IAudioSessionManager2) and GetSessionEnumerator.
+        manager, enumerator = new_interface(), new_interface()
+        _com(device, 3, PTR, UINT, PTR, HP)(
+            guid("77aa99a0-1bd6-484f-8bc7-2c654c9a9b6f"), 1, None, c.byref(manager))
+        _com(manager, 5, HP)(c.byref(enumerator))
+        count = c.c_int()
+        _com(enumerator, 3, c.POINTER(c.c_int))(c.byref(count))
+        rows, skipped = [], 0
+        for i in range(count.value):
+            base, ctl, simple = new_interface(), new_interface(), new_interface()
+            try:
+                _com(enumerator, 4, c.c_int, HP)(i, c.byref(base))
+                _com(base, 0, PTR, HP)(guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d"), c.byref(ctl))
+                _com(base, 0, PTR, HP)(guid("87ce5498-68d6-44e5-9215-6da47ef883d8"), c.byref(simple))
+                pid, state = UINT(), UINT()
+                _com(ctl, 3, U32P)(c.byref(state))
+                pid_status = _invoke_com(ctl, 14, U32P)(c.byref(pid))
+                if pid_status < 0:
+                    check(pid_status, "GetProcessId")
+                system_status = _invoke_com(ctl, 15)()
+                if system_status not in (0, 1):
+                    check(system_status, "IsSystemSoundsSession")
+                key = _session_key(device_id, _com_id(ctl, 13))
+                info = {"session": key, "pid": pid.value,
+                        "app": _app_name(pid.value) if system_status else None,
+                        "state": {0: "inactive", 1: "active", 2: "expired"}.get(state.value, "unknown"),
+                        "system_sounds": system_status == 0,
+                        "multi_process": pid_status != 0,
+                        "writable": bool(system_status and pid.value and state.value in (0, 1)),
+                        **_levels(simple)}
+                rows.append((info, simple))
+            except NativeError:
+                # Sessions can disappear during enumeration. Do not mark them writable.
+                skipped += 1
+        yield rows, skipped
+
+
+def _write_session(simple, op, params):
+    if op == "set":
+        _com(simple, 3, c.c_float, PTR)(params["percent"] / 100, None)
+    elif op == "mute":
+        _com(simple, 5, w.BOOL, PTR)(params["muted"], None)
+    else:
+        raise NativeError("invalid_action", "Unknown session control.")
+
+
+def _adjust_session(op, params, rows, endpoint):
+    matches = [(info, ptr) for info, ptr in rows if info["session"] == params["session"]]
+    if len(matches) != 1:
+        raise NativeError("unknown_session", "Refresh audio.sessions and select one current instance.")
+    info, target = matches[0]
+    if not info["writable"]:
+        raise NativeError("protected_session", "System sounds and unavailable sessions are read-only.")
+    master = _levels(endpoint, endpoint=True)
+    others = [(ptr, _levels(ptr)) for _, ptr in rows if ptr is not target]
+    before = _levels(target)
+    requested = {**before, **{k: params[k] for k in before if k in params}}
+    if before != requested:
+        _write_session(target, op, params)
+    after = _levels(target)
+    unchanged = all(_levels(ptr) == previous for ptr, previous in others)
+    endpoint_same = _levels(endpoint, endpoint=True) == master
+    return verified(after == requested and endpoint_same and unchanged, session=info["session"],
+                    before=before, **after, endpoint_unchanged=endpoint_same,
+                    other_sessions_unchanged=unchanged, checked_other_sessions=len(others))
+
+
+def audio(op, params):
+    with _endpoint() as (device, endpoint):
+        device_id = _com_id(device, 5)
+        with _sessions(device, device_id) as (rows, skipped):
+            if op == "sessions":
+                return {"ok": True, "sessions": [info for info, _ in rows], "skipped": skipped}
+            if skipped:
+                raise NativeError("partial_audio_snapshot",
+                                  "Some sessions disappeared or are inaccessible. Re-read before changing audio.")
+            return _adjust_session(op, params, rows, endpoint)
 
 
 def _ps(script, params):
@@ -565,7 +699,7 @@ def brightness(op, params):
 
 def _handle(action, params):
     section, operation = action.split(".")
-    return {"volume": volume, "media": media, "brightness": brightness,
+    return {"volume": volume, "audio": audio, "media": media, "brightness": brightness,
             "input": input_layout, "wifi": wifi}[section](operation, params)
 
 
