@@ -1,0 +1,163 @@
+"""Scoped operations on an existing window. No general mouse, key, or message RPC."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from copy import deepcopy
+import os
+import secrets
+import threading
+import time
+
+from . import desktop
+from .policy import denied
+
+ACTIONS = {"explorer.refresh", "explorer.select", "scroll.up", "scroll.down"}
+
+
+def enabled():
+    return sorted(ACTIONS.intersection(x.strip() for x in
+                  os.getenv("BCU_WINDOW_ACTIONS", "").split(",")))
+
+
+def _folder(window):
+    return window.executable.casefold() == "explorer.exe" and window.class_name == "CabinetWClass"
+
+
+def _background(window):
+    import win32gui
+    import win32process
+    try:
+        fg = win32gui.GetForegroundWindow()
+        return bool(fg and window.pid != win32process.GetWindowThreadProcessId(fg)[1])
+    except Exception:
+        return False
+
+
+def _topology(window):
+    """Count native tab containers only. Visibility cannot identify the active tab."""
+    import win32gui as gui
+    import win32process
+    tabs, views = [], []
+
+    def visit(child, _):
+        kind = gui.GetClassName(child)
+        if (kind in ("ShellTabWindowClass", "SHELLDLL_DefView")
+                and win32process.GetWindowThreadProcessId(child)[1] == window.pid):
+            (tabs if kind == "ShellTabWindowClass" else views).append(child)
+        return True
+
+    try:
+        gui.EnumChildWindows(window.hwnd, visit, None)
+        return {"tab_containers": len(tabs), "shell_views": len(views),
+                "minimized": bool(gui.IsIconic(window.hwnd)),
+                "selection_known": False, "actionable": False}
+    except Exception:
+        return {}
+
+
+def status(binding):
+    def read(window):
+        if not _folder(window):
+            return denied("EXPECTED_EXPLORER_FOLDER")
+        from .explorer import explorer_action
+        result = dict(explorer_action(window.hwnd, window.pid))
+        result.pop("state_token", None)
+        if result.get("error") == "AMBIGUOUS_OR_UNSUPPORTED_TABS":
+            result.update(_topology(window))
+        return result
+    return desktop._with_binding(binding, read)
+
+
+@dataclass(frozen=True)
+class _Plan:
+    binding: str
+    action: str
+    params: dict
+    guard: object
+    expires: float
+
+
+def _validate(action, params):
+    if not isinstance(action, str) or action not in ACTIONS or type(params) is not dict:
+        return False
+    if action == "explorer.refresh":
+        return not params
+    if action == "explorer.select":
+        return (set(params) == {"item"} and isinstance(params["item"], str)
+                and 0 < len(params["item"]) <= 255 and params["item"] not in (".", "..")
+                and not any(c in '/\\:*?"<>|' or ord(c) < 32 for c in params["item"]))
+    return (params.keys() in ({"child_hwnd"}, {"child_hwnd", "lines"})
+            and desktop._integer(params["child_hwnd"], 1, (1 << 63) - 1)
+            and desktop._integer(params.get("lines", 1), 1, 10))
+
+
+def _dispatch(window, action, params, guard=None):
+    if not _background(window):
+        return denied("BACKGROUND_REQUIRED")
+    if action.startswith("explorer."):
+        if not _folder(window):
+            return denied("EXPECTED_EXPLORER_FOLDER")
+        from .explorer import explorer_action
+        return explorer_action(window.hwnd, window.pid, action.split(".")[1], **params,
+                               apply=guard is not None, expected_state=guard or "")
+    from .scroll import scroll_window
+    return scroll_window(window.hwnd, window.pid, action=action.split(".")[1], **params,
+                         apply=guard is not None, expected=guard)
+
+
+class WindowPlans:
+    """Within one server serialize UI actions. A failed apply always consumes its token."""
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.pending = {}
+        self.lock = threading.Lock()
+
+    def preview(self, binding, action, params):
+        if not _validate(action, params):
+            return denied("INVALID_WINDOW_ACTION")
+        params = deepcopy(params)
+        with self.lock:
+            result = dict(desktop._with_binding(binding, lambda w: _dispatch(w, action, params)))
+            guard = result.pop("state_token" if action.startswith("explorer.") else "guard", None)
+            result.pop("expires_in", None)  # Only the outer plan TTL applies to the client.
+            if not result.get("ok"):
+                return result
+            if not guard:
+                return denied("MISSING_TARGET_GUARD")
+            response = dict(ok=True, action=action, preview=result, enabled=action in enabled())
+            if response["enabled"]:
+                now = self.clock()
+                self.pending = {k: p for k, p in self.pending.items()
+                                if p.expires > now and p.binding != binding}
+                if len(self.pending) >= 32:
+                    return denied("TOO_MANY_PENDING_PLANS")
+                key = secrets.token_urlsafe(24)
+                self.pending[key] = _Plan(binding, action, params, deepcopy(guard), now + 30)
+                response.update(plan=key, expires_in=30)
+            return response
+
+    def apply(self, token):
+        with self.lock:
+            p = self.pending.pop(token, None)
+            if not p or self.clock() >= p.expires:
+                return denied("INVALID_OR_EXPIRED_PLAN")
+            if p.action not in enabled():
+                return denied("ACTION_DISABLED")
+            attempted = False
+
+            def execute(window):
+                nonlocal attempted
+                if self.clock() >= p.expires:
+                    return denied("INVALID_OR_EXPIRED_PLAN")
+                attempted = True
+                return _dispatch(window, p.action, p.params, p.guard)
+            try:
+                result = dict(desktop._with_binding(p.binding, execute))
+            except Exception:
+                result = denied("WINDOW_OPERATION_FAILED")
+            result.pop("state_token", None)
+            result.pop("guard", None)
+            if attempted and not result.get("ok"):
+                result.setdefault("outcome_unknown", result.get("outcome") != "not_applied"
+                                  and result.get("error") != "BACKGROUND_REQUIRED")
+            return {**result, "action": p.action}

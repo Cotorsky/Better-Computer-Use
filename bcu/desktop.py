@@ -120,7 +120,7 @@ def _prune():
 
 
 def bind_window(hwnd: int, pid: int) -> dict:
-    """Check the target, then issue a short-lived, process-local read binding."""
+    """Check the target and bind its identity. A binding alone never authorizes changes."""
     if not _integer(hwnd, 1, sys.maxsize) or not _integer(pid, 1, 0xFFFFFFFF):
         return _error("INVALID_ARGUMENT")
     if sys.platform != "win32":

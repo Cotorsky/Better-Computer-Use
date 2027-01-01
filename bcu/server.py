@@ -7,6 +7,7 @@ try:
 except ImportError:  # Python SDK 1.x
     from mcp.server.fastmcp import FastMCP as MCPServer
 from .policy import READS, WRITES, Plans, denied
+from . import live
 
 server = MCPServer("Better Computer Use", instructions=(
     "Prefer application-specific routes. Never fall back to global input. "
@@ -20,14 +21,19 @@ def _system(action, params, apply=False):
 
 
 plans = Plans(_system)
+window_plans = live.WindowPlans()
 
 
 @server.tool()
 def bcu_capabilities() -> dict:
     """Inspect policy, not hardware availability. Invoke system reads to probe hardware."""
+    from .apps import app_route
     return {"transport": "stdio", "global_input": False, "arbitrary_window_writes": False,
+            "applications": {r["app"]: r["mode"] for r in app_route("all")["routes"]},
             "system_reads": sorted(READS), "system_previews": sorted(WRITES),
             "enabled_writes": sorted(plans.enabled()),
+            "enabled_window_actions": live.enabled(),
+            "isolated_vscode_configured": bool(os.getenv("BCU_VSCODE_EXE")),
             "snapshot_enabled": os.getenv("BCU_CAPTURE") == "1",
             "excel_export_configured": bool(os.getenv("BCU_EXCEL_ROOT")),
             "blender_configured": bool(os.getenv("BCU_BLENDER_ROOT") and os.getenv("BCU_BLENDER_EXE")),
@@ -36,10 +42,13 @@ def bcu_capabilities() -> dict:
 
 
 @server.tool()
-def bcu_route(app: str = "all") -> dict:
-    """Choose after_effects, photoshop, browser, vscode, comfyui, excel or blender. Guidance only."""
+def bcu_route(app: str = "all", goal: str = "", binding: str = "") -> dict:
+    """List adapters or choose by binding/goal: inspect, live, refresh, select, scroll.up/down, create, copy, move, diagnose. For system use volume, audio, media, brightness, input, wifi."""
     from .apps import app_route
     try:
+        if binding or goal:
+            from .strategy import recommend
+            return recommend(app, goal, binding)
         return app_route(app)
     except ValueError as exc:
         return denied(str(exc))
@@ -81,6 +90,13 @@ def bcu_comfy_json(source: str, changes: dict[str, Any], destination: str = "",
 
 
 @server.tool()
+def bcu_vscode_diagnostics(language: str, source: str) -> dict:
+    """Diagnose supplied text via an isolated VS Code process. Does not read the daily editor or execute source."""
+    from .isolated import vscode_diagnostics
+    return vscode_diagnostics(language, source)
+
+
+@server.tool()
 def bcu_vscode_snapshot() -> dict:
     """Read the configured extension export. Check its age before relying on it."""
     from .apps import vscode_snapshot
@@ -119,7 +135,7 @@ def bcu_list_windows(limit: int = 50, include_titles: bool = False) -> dict:
 
 @server.tool()
 def bcu_bind(hwnd: int, pid: int) -> dict:
-    """Bind one window and process for a short-lived capture."""
+    """Bind a verified window identity for inspection or short-lived plans."""
     from .desktop import bind_window
     return bind_window(hwnd, pid)
 
@@ -142,6 +158,31 @@ def bcu_inspect_controls(binding: str, limit: int = 80) -> dict:
     """Inspect native child window geometry and class only. No text or activation."""
     from .desktop import inspect_controls
     return inspect_controls(binding, limit=limit)
+
+
+@server.tool()
+def bcu_uia_tree(binding: str, limit: int = 60) -> dict:
+    """Bounded UIA metadata only. No names, values, passwords, focus or Invoke calls."""
+    from .uia import inspect_uia
+    return inspect_uia(binding, limit)
+
+
+@server.tool()
+def bcu_explorer_status(binding: str) -> dict:
+    """Inspect one existing Explorer folder's counts and state. No file names or paths."""
+    return live.status(binding)
+
+
+@server.tool()
+def bcu_window_preview(binding: str, action: str, params: dict[str, Any]) -> dict:
+    """Preview explorer.refresh {}, explorer.select {item}, scroll.up/down {child_hwnd,lines?}. One current plan per binding. No activation."""
+    return window_plans.preview(binding, action, params)
+
+
+@server.tool()
+def bcu_window_apply(plan: str) -> dict:
+    """Use an explicitly authorized window plan once within 30 seconds. Never retry an uncertain outcome."""
+    return window_plans.apply(plan)
 
 
 @server.tool()

@@ -35,7 +35,10 @@ async def check(folder):
             assert preview["ok"] and "plan" not in preview
             assert (await call("system_read", action="capabilities"))["ok"]
             assert (await call("route", app="browser"))["mode"] == "host_handoff"
-            assert len((await call("route", app="all"))["routes"]) == 7
+            assert len((await call("route", app="all"))["routes"]) == 10
+            assert not (await call("window_apply", plan="invalid"))["ok"]
+            assert not (await call("window_preview", binding="expired", action="explorer.refresh", params={}))["ok"]
+            assert not (await call("explorer_status", binding="expired"))["ok"]
             assert (await call("excel_create", rows=[["001", 5]]))["exported"] is False
             assert not (await call("inspect_controls", binding="expired"))["ok"]
             assert not (await call("vscode_snapshot"))["ok"]

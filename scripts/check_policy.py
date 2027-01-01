@@ -29,6 +29,10 @@ async def verify():
             expected = sorted(filter(None, cfg["env"]["BCU_ALLOW_ACTIONS"].split(",")))
             if caps["enabled_writes"] != expected or caps["global_input"]:
                 raise RuntimeError("Policy discrepancy")
+            actions = sorted(filter(None, cfg["env"].get("BCU_WINDOW_ACTIONS", "").split(",")))
+            if caps["enabled_window_actions"] != actions:
+                raise RuntimeError("Window actions mismatch")
+            print("Window actions:", actions)
             if caps["snapshot_enabled"] != (cfg["env"]["BCU_CAPTURE"] == "1"):
                 raise RuntimeError("Capture setting mismatch")
             if not caps["snapshot_enabled"]:

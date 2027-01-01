@@ -1,4 +1,4 @@
-"""Application routing hints. Only two local data adapters execute in this service."""
+"""Application adapters and host handoffs. Discovery is always non-mutating."""
 
 from copy import deepcopy
 
@@ -8,6 +8,27 @@ from ._vscode import vscode_snapshot
 __all__ = ["app_route", "comfy_json", "vscode_snapshot"]
 
 _ROUTES = {
+    "explorer": {
+        "mode": "bound_window",
+        "interface": "Shell.Application / Shell view",
+        "probe": ["bcu_explorer_status"],
+        "verify": ["selected_count", "minimized", "foreground_changes_seen"],
+        "steps": ["仅操作绑定的单标签文件夹。先读状态，再预演。刷新不得更换选择，选中需要明确指定目标。"],
+    },
+    "win32": {
+        "mode": "bound_window",
+        "interface": "Win32 native control",
+        "probe": ["bcu_inspect_controls"],
+        "verify": ["before", "after", "verified"],
+        "steps": ["仅对已验证的传统列表或多行文本框预演滚动，不模拟鼠标、按键或自由点击。"],
+    },
+    "eagle": {
+        "mode": "host_handoff",
+        "interface": "Eagle MCP",
+        "probe": ["get_app_info"],
+        "verify": ["item_get", "folder_get"],
+        "steps": ["使用已连接的 Eagle MCP。先确认应用状态，按授权范围操作素材，回读精确项目 ID。"],
+    },
     "after_effects": {
         "mode": "host_handoff",
         "interface": "AfterEffectsMCP",
@@ -44,7 +65,7 @@ _ROUTES = {
     "vscode": {
         "mode": "local_read_only",
         "interface": "VS Code Extension API",
-        "probe": ["bcu_vscode_snapshot"],
+        "probe": ["bcu_vscode_snapshot", "bcu_vscode_diagnostics"],
         "verify": ["status", "age_seconds", "expires_in_seconds", "workspace_diagnostics"],
         "steps": [
             "用户通过配套扩展发布摘要，并在 MCP 环境中设置 BCU_VSCODE_SNAPSHOT。",
@@ -90,9 +111,11 @@ _ROUTES = {
 }
 
 _ALIASES = {
+    "afterfx": "after_effects", "explorer": "explorer", "资源管理器": "explorer",
+    "文件资源管理器": "explorer", "chrome": "browser",
     "ae": "after_effects", "aftereffects": "after_effects", "adobeaftereffects": "after_effects",
     "ps": "photoshop", "adobephotoshop": "photoshop",
-    "edge": "browser", "msedge": "browser", "chrome": "browser",
+    "edge": "browser", "msedge": "browser",
     "code": "vscode", "visualstudiocode": "vscode", "comfy": "comfyui",
 }
 

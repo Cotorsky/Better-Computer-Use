@@ -22,6 +22,8 @@ BCU_EXCEL_ROOT = ""
 BCU_BLENDER_EXE = ""
 BCU_BLENDER_ROOT = ""
 BCU_VSCODE_SNAPSHOT = ""
+BCU_WINDOW_ACTIONS = ""
+BCU_VSCODE_EXE = ""
 """
 
 if __name__ == "__main__":

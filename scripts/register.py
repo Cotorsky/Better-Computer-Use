@@ -15,9 +15,10 @@ NAME = "better-computer-use"
 BEGIN = "# BEGIN Better Computer Use (managed)"
 END = "# END Better Computer Use (managed)"
 AUDIO = "volume.set,volume.mute,audio.set,audio.mute,media.play,media.pause,media.toggle,media.previous,media.next"
+WINDOWS = "explorer.refresh,explorer.select,scroll.up,scroll.down"
 
 
-def config_text(python, workspace, audio=False, capture=False, blender=""):
+def config_text(python, workspace, audio=False, capture=False, blender="", windows=False, vscode=""):
     env = {
         "BCU_ALLOW_ACTIONS": AUDIO if audio else "",
         "BCU_CAPTURE": "1" if capture else "0",
@@ -26,6 +27,8 @@ def config_text(python, workspace, audio=False, capture=False, blender=""):
         "BCU_BLENDER_ROOT": str(workspace / "Blender"),
         "BCU_BLENDER_EXE": blender,
         "BCU_VSCODE_SNAPSHOT": "",
+        "BCU_VSCODE_EXE": vscode,
+        "BCU_WINDOW_ACTIONS": WINDOWS if windows else "",
     }
     def quote(value):
         return json.dumps(str(value), ensure_ascii=False)
@@ -63,6 +66,34 @@ def change(raw, block, remove):
     return updated
 
 
+def upgrade(raw, windows, vscode):
+    """Extend a managed registration without rewriting any existing setting."""
+    text = raw.decode("utf-8-sig")
+    cfg = tomllib.loads(text)
+    server = cfg["mcp_servers"]["bcu"]
+    if (text.count(BEGIN) != 1 or text.count(END) != 1 or
+            server["args"] != ["-I", "-m", "bcu.server"] or
+            Path(server["command"]) != Path(sys.executable)):
+        raise ValueError("Expected an existing managed BCU install")
+    additions = {}
+    if windows:
+        additions["BCU_WINDOW_ACTIONS"] = WINDOWS
+    if vscode:
+        additions["BCU_VSCODE_EXE"] = vscode
+    lines = []
+    for k, v in additions.items():
+        if k in server["env"]:
+            if server["env"][k] != v:
+                raise ValueError("Existing preference preserved: " + k)
+            continue
+        lines.append(k + " = " + json.dumps(v, ensure_ascii=False) + "\n")
+        server["env"][k] = v
+    out = raw.replace(END.encode(), ("".join(lines) + END).encode())
+    if tomllib.loads(out.decode("utf-8-sig")) != cfg:
+        raise ValueError("Unexpected configuration difference")
+    return out
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--apply", action="store_true")
@@ -70,17 +101,31 @@ def main():
     p.add_argument("--audio", action="store_true")
     p.add_argument("--capture", action="store_true")
     p.add_argument("--blender", default="")
+    p.add_argument("--vscode", default="")
+    p.add_argument("--windows", action="store_true")
+    p.add_argument("--upgrade", action="store_true")
     args = p.parse_args()
+    if args.upgrade and (args.remove or args.audio or args.capture or args.blender):
+        sys.exit("Upgrade preserves existing permissions and paths")
+    if args.vscode and (Path(args.vscode).name.lower() != "code.exe" or
+                        not Path(args.vscode).is_absolute() or not Path(args.vscode).is_file()):
+        sys.exit("Use a trusted absolute Microsoft VS Code executable path")
     home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).resolve(strict=True)
     config = home / "config.toml"
     src = ROOT / "skills" / NAME
     dst = home / "skills" / NAME
-    if config.is_symlink() or dst.is_symlink() or (not args.remove and dst.exists()):
+    if config.is_symlink() or dst.is_symlink() or (not args.remove and not args.upgrade and dst.exists()):
         sys.exit("Existing Skill or link preserved")
     raw = config.read_bytes()
     workspace = ROOT / "workspace"
-    block = config_text(sys.executable, workspace, args.audio, args.capture, args.blender)
-    updated = change(raw, block, args.remove)
+    block = config_text(sys.executable, workspace, args.audio, args.capture, args.blender,
+                        args.windows, args.vscode)
+    if args.upgrade:
+        updated = upgrade(raw, args.windows, args.vscode)
+        block = "Managed upgrade. Existing preferences preserved. Window actions: " + (
+            WINDOWS if args.windows else "unchanged")
+    else:
+        updated = change(raw, block, args.remove)
     if not args.remove:
         from bcu import server
         if not callable(server.bcu_excel_create) or sys.prefix == sys.base_prefix:
@@ -102,7 +147,7 @@ def main():
         for name in ("Excel", "ComfyUI", "Blender"):
             (workspace / name).mkdir(parents=True, exist_ok=True)
     fd, candidate = tempfile.mkstemp(dir=home, prefix="bcu-", suffix=".tmp")
-    moved = False
+    moved = archived = False
     try:
         with os.fdopen(fd, "wb") as out:
             out.write(updated)
@@ -114,6 +159,9 @@ def main():
             staged = backup / "staged"
             shutil.copytree(src, staged)
             dst.parent.mkdir(exist_ok=True)
+            if args.upgrade and dst.exists():
+                dst.rename(backup / NAME)
+                archived = True
             staged.rename(dst)
             moved = True
         if config.read_bytes() != raw:
@@ -124,7 +172,9 @@ def main():
             if args.remove:
                 (backup / NAME).rename(dst)
             else:
-                dst.rename(backup / NAME)
+                dst.rename(backup / "failed-install")
+        if archived:
+            (backup / NAME).rename(dst)
         raise
     finally:
         Path(candidate).unlink(missing_ok=True)

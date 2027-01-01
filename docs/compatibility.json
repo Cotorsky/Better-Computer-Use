@@ -1,5 +1,5 @@
 {
-  "version": "0.2.0.dev1",
+  "version": "0.3.0.dev1",
   "scope": "test evidence only; no automatic permissions",
   "records": [
     {
@@ -42,7 +42,10 @@
       "verified": [
         "activation",
         "diagnostics_1_to_0",
-        "stop"
+        "stop",
+        "private_desktop_json",
+        "private_desktop_typescript",
+        "private_desktop_javascript"
       ],
       "excluded": [
         "daily_profile",
@@ -76,12 +79,13 @@
     {
       "app": "after_effects",
       "method": "host_handoff",
-      "evidence": "route_only",
+      "evidence": "live_read_only",
       "verified": [
-        "routing"
+        "ae_project_info_minimized",
+        "uia_metadata"
       ],
       "excluded": [
-        "live_app"
+        "live_edits"
       ]
     },
     {
@@ -130,6 +134,48 @@
       ],
       "excluded": [
         "live_changes"
+      ]
+    },
+    {
+      "app": "eagle",
+      "method": "Eagle MCP",
+      "evidence": "live_read_only",
+      "verified": [
+        "get_app_info_version"
+      ],
+      "excluded": [
+        "live_edits"
+      ]
+    },
+    {
+      "app": "explorer",
+      "method": "Shell view",
+      "evidence": "live_read_and_isolated_shell",
+      "verified": [
+        "minimized_status",
+        "existing_selection_guard",
+        "isolated_refresh",
+        "isolated_select"
+      ],
+      "excluded": [
+        "multi_tab",
+        "selection_replacement"
+      ]
+    },
+    {
+      "app": "win32",
+      "method": "Edit/ListBox",
+      "evidence": "separate_process_fixture",
+      "verified": [
+        "preview",
+        "vertical_scroll",
+        "readback",
+        "focus_guard",
+        "replay_denied"
+      ],
+      "excluded": [
+        "third_party_renderers",
+        "arbitrary_input"
       ]
     }
   ]

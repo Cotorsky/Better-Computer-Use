@@ -24,6 +24,16 @@ codex mcp get bcu
 
 第二条只把实际 bcu 命令、参数和环境复制到隔离的 Codex app-server 内做发现测试。第三条通过真实 stdio 验证服务策略，只使用无效绑定和设置预演，不提交写入。当前聊天的工具清单可能仍是启动时的快照。以新加载的客户端实际列出的工具为准。
 
+## 从 0.2 受管配置升级
+
+重新安装本项目之后，先预览下列命令。确认当前环境使用此项目 .venv，再按需追加 --apply。旧版注册的截图、系统设置权限和文件目录全部保留。新配置与已有设置冲突时会停止。更新会备份原 Skill 和配置。
+
+```powershell
+& $py -I scripts/register.py --upgrade --windows --vscode "$env:LOCALAPPDATA\Programs\Microsoft VS Code\Code.exe"
+```
+
+--windows 只授权 explorer.refresh、explorer.select、scroll.up、scroll.down 四个动作，每次执行前仍需单独预演。--vscode 只配置隔离诊断，不安装或启动日常扩展。安装位置以实际路径为准。
+
 ## 回退
 
 ```powershell

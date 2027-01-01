@@ -1,15 +1,18 @@
 # Better Computer Use
 
-Windows 上为 Codex 开发的本地 MCP 服务和配套 Skill。目标是在用户正常工作时操作指定应用，不抢鼠标、不模拟键盘、不依赖虚拟机。当前为 0.2.0.dev1 开发预览版，普通窗口只提供观察功能。
+Windows 上为 Codex 开发的本地 MCP 服务和配套 Skill。目标是在用户正常工作时操作指定应用，不抢鼠标、不模拟键盘、不依赖虚拟机。当前为 0.3.0.dev1 开发预览版。支持按目标窗口和操作意图选用不同接口。
+
+**[完整应用和系统操作清单](docs/support.md)** · [单窗口滚动](docs/scroll.md) · [文件夹操作](docs/explorer.md) · [隔离 VS Code 诊断](docs/isolated.md)
 
 ## 先看能做什么
 
 | 任务 | 路径 | 目前的边界 |
 | --- | --- | --- |
 | 后台看窗口 | 枚举、身份绑定、原生子窗口、PrintWindow 或 WGC、释放 | 截图默认关闭。没有整屏兜底，GPU 画布可能取不到新帧 |
-| 后台写控件 | 测试程序中的 WM_SETTEXT 和固定按钮命令 | 仅自测。未开放任意窗口写入、全局拖放或第二套物理光标 |
-| AE、Photoshop、浏览器 | 将操作交给 Codex 已连接的 MCP 或浏览器扩展 | 路由返回建议，不会安装或直接驱动外部插件 |
-| VS Code | 仓库内扩展通过 Extension API 发布状态 | 自选单次或持续更新。只读摘要，不执行命令 |
+| 已开窗口 | UIA 元数据、Win32 标准多行 Edit 和单列 ListBox | 只对满足校验的后台控件按行滚动，未开放通用点击、拖放、任意输入 |
+| 资源管理器 | 单标签本地文件夹的 Shell 视图 | 状态查询、保留选择的刷新保护、按精确名称选中 |
+| AE、Photoshop、Eagle、浏览器 | 将操作交给 Codex 已连接的 MCP 或浏览器扩展 | 路由返回建议，不会安装或直接驱动外部插件 |
+| VS Code | 隔离诊断及现有编辑器状态扩展 | JSON、JS、TS 单样本诊断。日常编辑器状态需单独授权发布 |
 | ComfyUI | JSON Pointer 预览改动，校验源摘要并另存 | 限配置目录和可编辑字段，不覆盖原文件，不运行工作流 |
 | Blender | 后台进程通过 bpy 读取可信 .blend 库 | 检查场景、移动静态对象并验证副本，实时编辑交给已有集成 |
 | Excel | 独立隐藏 COM 实例 | 新建纯值表格，重新打开回读，只发布新文件 |
@@ -45,6 +48,8 @@ python -m venv .venv
 
 | 环境变量 | 用途 |
 | --- | --- |
+| BCU_WINDOW_ACTIONS | 独立窗口动作白名单，可选 explorer.refresh、explorer.select、scroll.up、scroll.down |
+| BCU_VSCODE_EXE | 独立诊断使用的微软 Code.exe 绝对路径 |
 | BCU_CAPTURE | 设为 1 允许单窗口截图，截图会进入调用方上下文 |
 | BCU_ALLOW_ACTIONS | 精确列出允许的系统写操作，默认空 |
 | BCU_EXCEL_ROOT | 仅用于导出新 .xlsx 的本地目录 |

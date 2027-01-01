@@ -13,9 +13,9 @@ from bcu.apps import app_route, comfy_json, vscode_snapshot
 class Routes(unittest.TestCase):
     def test_known_hosts_and_modes(self):
         routes = app_route("all")["routes"]
-        self.assertEqual(7, len(routes))
+        self.assertEqual(10, len(routes))
         self.assertEqual("local_new_file_only", app_route("Excel.exe")["mode"])
-        self.assertEqual(3, sum(r["mode"] == "host_handoff" for r in routes))
+        self.assertEqual(4, sum(r["mode"] == "host_handoff" for r in routes))
         self.assertEqual("host_handoff", app_route("blender")["live_project"]["mode"])
         self.assertFalse(any(r["foreground_fallback"] for r in routes))
         self.assertEqual("after_effects", app_route("After Effects")["app"])

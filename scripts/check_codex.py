@@ -57,7 +57,9 @@ def discover(config):
                 raise RuntimeError("BCU unavailable to Codex")
             tools = sorted(entry["tools"])
             print("Codex discovered", len(tools), "tools", tools)
-            if not {"bcu_snapshot", "bcu_excel_create", "bcu_blender_location", "bcu_system_preview"} <= set(tools):
+            if not {"bcu_snapshot", "bcu_excel_create", "bcu_blender_location", "bcu_system_preview",
+                    "bcu_uia_tree", "bcu_explorer_status", "bcu_window_preview", "bcu_window_apply",
+                    "bcu_vscode_diagnostics"} <= set(tools):
                 raise RuntimeError("Incomplete tool set")
         finally:
             proc.stdin.close()
