@@ -1,4 +1,4 @@
-# Better Computer Use
+# Codex 后台自动化工具｜Better Computer Use
 
 Windows 上为 Codex 开发的本地 MCP 服务和配套 Skill。目标是在用户正常工作时操作指定应用，不抢鼠标、不模拟键盘、不依赖虚拟机。当前为 0.3.0.dev1 开发预览版。支持按目标窗口和操作意图选用不同接口。
 
