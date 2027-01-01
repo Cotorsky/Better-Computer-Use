@@ -4,13 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "better-computer-use"
-version = "0.5.0"
+version = "1.0.0"
 description = "Background-first Windows tools for Codex"
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["mcp>=1.12,<3", "Pillow>=10.3", "pywin32>=306; sys_platform=='win32'"]
 
 [project.scripts]
 better-computer-use = "bcu.server:main"
+
+[project.urls]
+Repository = "https://github.com/Cotorsky/Better-Computer-Use"
+Documentation = "https://github.com/Cotorsky/Better-Computer-Use/tree/main/docs"
 
 [tool.setuptools]
 packages = ["bcu"]

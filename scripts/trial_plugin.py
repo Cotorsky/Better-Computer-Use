@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import tomllib
 
-from install_plugin import migrate, ROOT, command, ID, MARKET, NAME, shutil
+from install_plugin import migrate, ROOT, command, ID, MARKET, NAME, shutil, SYSTEM, WINDOW_ACTIONS
 from register import config_text
 from bcu_profile import read_service
 from restore_legacy import restore
@@ -19,7 +19,7 @@ def main():
         original = '[features]\n# keep this entry\n'
         (root/"config.toml").write_bytes((original+config_text(sys.executable,root/"sample-directory",audio=True,windows=True)).encode("utf8"))
         shutil.copytree(ROOT/"skills"/NAME,root/"skills"/NAME)
-        migrate(True)
+        migrate(True,{"BCU_CAPTURE":"1","BCU_ALLOW_ACTIONS":SYSTEM,"BCU_WINDOW_ACTIONS":WINDOW_ACTIONS})
         cfg=read_service(root)
         assert cfg["env"]["BCU_CAPTURE"]=="1"
         assert (root/"config.toml").read_text().find("mcp_servers.bcu")==-1

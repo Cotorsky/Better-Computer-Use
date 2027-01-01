@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+  <title>Reading sections</title>
+  <style>
+    body { font: 16px system-ui; padding: 12px; }
+    [role="option"] { display: block; padding: 10px; }
+    [aria-selected="true"] { background: #bedfe8; }
+  </style>
+  <script defer src="selection.js"></script>
+</head>
+<body>
+  <div id="section-list" role="listbox" aria-label="Sections">
+    <span id="intro" role="option" aria-selected="true">Introduction</span>
+    <span id="part-one" role="option" aria-selected="false">Part one</span>
+    <span id="part-two" role="option" aria-selected="false">Part two</span>
+  </div>
+</body>
+</html>

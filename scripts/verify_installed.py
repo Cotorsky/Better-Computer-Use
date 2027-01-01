@@ -9,7 +9,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 sys.path.insert(0,str(Path(__file__).absolute().parent))
-from bcu_profile import read_service
+from bcu_profile import read_service,VERSION
 from bcu import scroll
 
 
@@ -29,15 +29,18 @@ async def verify():
                     return hashlib.sha256(r.content[0].data.encode("ascii")).digest()
                 return json.loads(r.content[0].text)
             caps=await call("capabilities")
-            assert caps["snapshot_enabled"] and "input.set" in caps["enabled_writes"]
-            assert not {"wifi.connect","brightness.set"}.intersection(caps["enabled_writes"])
-            assert caps["profile"]=="plugin" and caps["version"]=="0.5.0"
+            if not caps["snapshot_enabled"] or "text.append" not in caps["enabled_window_actions"]:
+                raise RuntimeError("This optional off-screen sample needs capture and text.append. For a disposable home use scripts/trial_upgrade.py --sample.")
+            assert caps["profile"]=="plugin" and caps["version"]==VERSION
             assert not caps["global_input"] and not caps["arbitrary_window_writes"]
-            assert not caps["editor_configured"] and not caps["direct_text_requires_ime"]
-            assert set(caps["enabled_window_actions"]) == set(caps["window_action_types"]) - {
-                "editor.select","editor.append","editor.scroll"}
-            assert len(caps["enabled_window_actions"])==25 and len(caps["enabled_writes"])==10
-            assert caps["declared_rule_counts"]==dict(control=0,widget=0,qt=0,wpf=0,electron=0)
+            assert not caps["direct_text_requires_ime"]
+            if "--verify-upgrade-policy" in sys.argv:
+                assert "input.set" in caps["enabled_writes"] and not caps["editor_configured"]
+                assert not {"wifi.connect","brightness.set"}.intersection(caps["enabled_writes"])
+                assert set(caps["enabled_window_actions"]) == {a for a in caps["window_action_types"]
+                    if a.split(".")[0] not in ("editor","rich","chromium","owner","viewport")}
+                assert len(caps["enabled_window_actions"])==25 and len(caps["enabled_writes"])==10
+                assert caps["declared_rule_counts"]==dict(control=0,widget=0,qt=0,wpf=0,electron=0,owner=0,rich=0,chromium=0,viewport=0)
             print("Active",caps["version"],caps["profile"],"tools",len((await client.list_tools()).tools))
             with scroll._fixture("text-fixture") as target:
                 hwnd=target["hwnd"]
@@ -60,6 +63,9 @@ async def verify():
                     assert {children[cid] for cid in (101,103,104)} <= append
                     assert not append.intersection({children[106],children[107]})
                     print("Window triage recognized candidates without authorizing them")
+                    diagnosis=await call("window_diagnose",binding=key)
+                    assert diagnosis["uia"]["ok"] and diagnosis["read_only"] and not diagnosis["captured"]
+                    assert not diagnosis["reads_text"] and diagnosis["native_candidate_count"]>0
                     before=await call("snapshot",binding=key,max_width=840)
                     assert isinstance(before,bytes)
                     wgc_before=await call("snapshot",binding=key,max_width=840,backend="wgc")

@@ -36,15 +36,13 @@ async def verify():
             print("Window actions:", actions)
             if cfg["env"].get("BCU_PROFILE")=="plugin":
                 if (caps["profile"]!="plugin" or caps["direct_text_requires_ime"] or
-                        set(caps["enabled_writes"]).intersection({"wifi.connect","brightness.set"})
-                        or caps["arbitrary_window_writes"]):
+                        caps["arbitrary_window_writes"] or
+                        caps["editor_configured"]!=bool(cfg["env"].get("BCU_EDITOR_EXE"))):
                     raise RuntimeError("Unexpected plugin policy")
                 print("Profile and version:",caps["profile"],caps["version"])
                 print("Declared rule counts:",caps["declared_rule_counts"])
                 print("Direct text requires IME:",caps["direct_text_requires_ime"])
                 print("App configuration:",{k:v for k,v in caps.items() if k.endswith("_configured")})
-                if caps["editor_configured"]:
-                    raise RuntimeError("Unexpected daily editor route")
             if cfg["env"].get("BCU_VSCODE_MANUAL_ONLY") == "1":
                 vs = await call("vscode_snapshot")
                 if vs.get("mode") == "live":

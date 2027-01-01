@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+  <title>Reading panel</title>
+  <style>
+    body { font: 16px system-ui; padding: 12px; }
+    input, select, button { font: inherit; }
+    label, details { display: block; margin: 8px 0; }
+    .notes { overflow-y: auto; height: 95px; line-height: 20px; }
+    #help-panel { display: none; }
+    #help-switch:checked ~ #help-panel { display: block; }
+  </style>
+</head>
+<body>
+  <details><summary id="summary-static" aria-label="More details">More details</summary>
+    <span id="summary-body">Additional information</span>
+  </details>
+  <button id="notes-popup" type="button" popovertarget="extra">View notes</button>
+  <div id="extra" popover>Reading guide</div>
+  <input type="checkbox" id="help-switch" hidden>
+  <label id="help-label" role="button" aria-controls="help-panel" for="help-switch">Details</label>
+  <div id="help-panel" role="region" aria-label="Details">A local explanation.</div>
+  <details><summary id="summary-parent"><span id="summary-target" role="button" aria-controls="nested-panel">Extra details</span></summary>
+    <div id="nested-panel" role="region" aria-label="Extra details">Reading notes.</div>
+  </details>
+  <label>Notes <input id="notes-input" aria-label="Notes" type="text" value=""></label>
+  <label>Read-only sample <input id="notes-old" aria-label="Previous notes" type="text" value="Original"></label>
+  <label>Sections <select id="section-list" multiple size="3" aria-label="Sections">
+    <option id="intro">Introduction</option>
+    <option id="part-one">Part one</option>
+    <option id="part-two">Part two</option>
+  </select></label>
+  <section id="reading-body" class="notes" role="region" aria-label="Reading pane" tabindex="0">
+    one<br>two<br>three<br>four<br>five<br>six<br>seven<br>eight<br>
+    nine<br>ten<br>eleven<br>twelve<br>thirteen<br>fourteen<br>fifteen
+  </section>
+</body>
+</html>

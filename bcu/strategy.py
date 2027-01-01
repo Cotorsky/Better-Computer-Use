@@ -1,8 +1,9 @@
 """Choose a constrained path from the actual bound process and a requested task."""
 from .apps import app_route
-from . import desktop, live, widgets, scroll
+from . import desktop, live, scroll, catalog
 from .policy import denied
 from .support import family
+from .viewport_rules import candidate_host
 import os
 
 SYSTEM = {"volume": "volume.get", "audio": "audio.sessions", "media": "media.status",
@@ -18,13 +19,65 @@ def _stop(reason):
 
 
 def _window(w, app, goal):
-    kind = family(w)
+    product = family(w)
+    kind = catalog.backend(w,product)
     chromium = w.class_name.startswith("Chrome_WidgetWin_")
     if kind == "explorer" and not live._folder(w):
         return _stop("NOT_A_FOLDER_WINDOW")
-    if app != "all" and app_route(app)["app"] != kind:
+    if app != "all" and app_route(app)["app"] != product:
         return _stop("BOUND_APP_MISMATCH")
-    base = _pick(kind, goal)
+    if product=="browser" and catalog.browser_image(app) not in (None,w.executable.casefold()):
+        return _stop("BOUND_APP_MISMATCH")
+    base = {**_pick(product, goal),"backend":kind}
+    if kind=="helper":
+        return _stop("HELPER_WINDOW")
+    if product=="everything" and goal=="search":
+        return _unbound(product,goal)
+    if product=="unverified_host":
+        return {**_stop("HOST_IDENTITY_UNVERIFIED"),"inspect":"bcu_window_diagnose"}
+    if goal in ("audio","media") and product in catalog.BY_ID:
+        return _sessions(product,goal,w.executable)
+    if product in catalog.BY_ID and catalog.BY_ID[product].family in catalog.EXTRA_FAMILIES:
+        if goal in ("", "inspect", "live", "diagnose"):
+            return {**base,"next":"bcu_window_diagnose","read_only":True}
+    if kind=="inspect_only":
+        return {**_stop("NO_VERIFIED_BACKGROUND_ACTION"),"inspect":"bcu_window_diagnose"}
+    if goal=="viewport.scroll" and candidate_host(w,kind):
+        return {**base,"next":"bcu_viewport_capabilities","action":"viewport.scroll",
+                "enabled":"viewport.scroll" in live.enabled(),"requires_matching_rule":True,
+                "requires_preview":True,"preview":"bcu_window_preview"}
+    if kind=="chromium" or (kind=="win32" and chromium and goal in
+                            ("append","scroll.up","scroll.down","expand","collapse","select")):
+        if goal=="select" and product!="win32":
+            return {**_stop("AUDITED_SAMPLE_ONLY"),"inspect":"bcu_window_diagnose"}
+        action={"append":"chromium.append","expand":"chromium.expand","collapse":"chromium.expand","select":"chromium.select",
+                "scroll.up":"chromium.scroll","scroll.down":"chromium.scroll"}.get(goal)
+        if not action:
+            return {**_stop("NO_VERIFIED_CHROMIUM_ACTION"),"inspect":"bcu_window_diagnose"}
+        return {**base,"next":"bcu_chromium_capabilities","action":action,
+                "requires_matching_rule":True,"enabled":action in live.enabled(),
+                "audited_sample_only":action=="chromium.select",
+                **({"scroll_probe":"bcu_viewport_capabilities"} if action=="chromium.scroll" and candidate_host(w,kind) else {}),
+                "preview":"bcu_text_preview" if goal=="append" else "bcu_window_preview",
+                "requires_preview":True}
+    if not chromium and kind in ("owner_only","win32"):
+        if goal in ("rich.select","rich.append","rich.find","rich.inspect"):
+            return {**base,"next":"bcu_rich_status","action":goal,"requires_matching_rule":goal!="rich.inspect",
+                    "requires_preview":goal in live.RICH_ACTIONS,
+                    "then":"bcu_rich_find" if goal=="rich.find" else
+                        "bcu_text_preview" if goal=="rich.append" else
+                        "bcu_window_preview" if goal=="rich.select" else None}
+        specific={"expand":"owner.expand","collapse":"owner.collapse","owner.select":"owner.select",
+                  "owner.reveal":"owner.reveal","owner.scroll":"owner.scroll"}.get(goal)
+        if kind=="owner_only" and not specific:
+            specific={"select":"owner.select","reveal":"owner.reveal","scroll.up":"owner.scroll",
+                      "scroll.down":"owner.scroll"}.get(goal)
+        if specific:
+            return {**base,"next":"bcu_window_support","action":specific,
+                    "requires_matching_rule":True,"enabled":specific in live.enabled(),
+                    "requires_preview":True,"requires_explicit_target":True}
+        if kind=="owner_only":
+            return {**_stop("NO_GENERIC_CUSTOM_WRITE"),"inspect":"bcu_window_diagnose"}
     if kind == "notepad++":
         if not os.getenv("BCU_EDITOR_EXE"):
             return _stop("EDITOR_NOT_CONFIGURED")
@@ -104,7 +157,9 @@ def _window(w, app, goal):
         if kind=="electron":
             return {**base,"next":"bcu_electron_capabilities","requires_matching_rule":True}
         if chromium and kind=="win32":
-            return {**base,"next":"bcu_control_capabilities","opt_in_provider_required":True}
+            return {**base,"next":"bcu_chromium_capabilities","requires_matching_rule":True,
+                    **({"scroll_probe":"bcu_viewport_capabilities"} if candidate_host(w,kind) else {}),
+                    "inspect":"bcu_window_diagnose"}
         if kind == "win32":
             return {**base, "next": "bcu_window_support", "metadata_fallback": "bcu_uia_tree"}
         return _unbound(kind, "live")
@@ -117,8 +172,19 @@ def _handoff(kind, goal):
             "probe": route["probe"], "availability": "check_host", "verify_target_again": True}
 
 
+def _sessions(kind,goal,name):
+    if goal=="media" and not catalog.BY_ID[kind].media:
+        return _stop("NO_EXACT_PLAYER_ROUTE")
+    return {**_pick(kind,goal),"next":"bcu_app_sessions","lookup":name,"read_only":True,
+            "global_fallback":False,"requires_unique_session":True}
+
+
 def _unbound(kind, goal):
     base = _pick(kind, goal)
+    if kind=="everything" and goal=="search":
+        if not os.getenv("BCU_EVERYTHING_EXE"):
+            return _stop("EVERYTHING_NOT_CONFIGURED")
+        return {**base,"next":"bcu_everything_search","read_only":True}
     if kind=="photoshop" and goal=="file":
         return ({**base, "next":"bcu_psd_inspect"} if os.getenv("BCU_PSD_ROOT")
                 else _stop("ADAPTER_DISABLED"))
@@ -141,6 +207,12 @@ def _unbound(kind, goal):
         if missing:
             return {**_stop("ADAPTER_DISABLED"), "missing": missing}
         return {**base, "next": tool}
+    if kind in catalog.BY_ID and catalog.BY_ID[kind].family in catalog.EXTRA_FAMILIES:
+        return {**base,"next":"bcu_list_windows","then":"bcu_bind","inspect":"bcu_window_diagnose",
+                "requires_explicit_target":True}
+    if kind=="win32" and goal in ("rich.append","rich.select","rich.inspect","rich.find","viewport.scroll",
+                                  "expand","collapse","owner.select","owner.scroll","owner.reveal"):
+        return {**base,"next":"bcu_list_windows","then":"bcu_bind"}
     if (kind == "explorer" and goal in ("live", "inspect", "refresh", "select","tabs")) or (
             kind in ("win32","qt","wpf","electron","notepad++") and goal in ("live", "inspect", "scroll.up", "scroll.down","click","check","select","append","reveal")):
         return {**base, "next": "bcu_list_windows", "then": "bcu_bind"}
@@ -153,4 +225,6 @@ def recommend(app, goal, binding):
     if app == "system" and goal in SYSTEM:
         return {**_pick(app, goal), "next": "bcu_system_read", "action": SYSTEM[goal]}
     kind = app_route(app).get("app")
+    if goal in ("audio","media") and kind in catalog.BY_ID:
+        return _sessions(kind,goal,app)
     return _unbound(kind, goal)

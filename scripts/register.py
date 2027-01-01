@@ -57,6 +57,8 @@ def change(raw, block, remove):
         if not current["mcp_servers"]:
             current.pop("mcp_servers")
     else:
+        if current.get("plugins",{}).get(NAME+"@bcu-local",{}).get("enabled"):
+            raise ValueError("The installed BCU plugin already provides the service")
         if existing is not None or BEGIN.encode() in raw:
             raise ValueError("Existing registration preserved")
         updated = raw + block.encode()

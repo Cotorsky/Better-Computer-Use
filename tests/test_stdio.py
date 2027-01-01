@@ -38,7 +38,17 @@ async def check(folder):
             assert preview["ok"] and "plan" not in preview
             assert (await call("system_read", action="capabilities"))["ok"]
             assert (await call("route", app="browser"))["mode"] == "host_handoff"
-            assert len((await call("route", app="all"))["routes"]) == 14
+            assert len((await call("route", app="all"))["routes"]) == 51
+            assert caps["version"]=="1.0.0" and not caps["discovery_grants_permissions"]
+            assert len(names)==41 and len(caps["window_action_types"])==40
+            assert not (await call("rich_status",binding="expired",child_hwnd=1))["ok"]
+            assert not (await call("rich_find",binding="expired",child_hwnd=1,rule="r",needle="synthetic"))["ok"]
+            assert not (await call("chromium_capabilities",binding="expired"))["ok"]
+            assert not (await call("viewport_capabilities",binding="expired"))["ok"]
+            assert not (await call("window_diagnose",binding="expired"))["ok"]
+            assert not (await call("everything_search",query="*"))["ok"]
+            assert not (await call("app_sessions",app="unknown-app-name"))["ok"]
+            assert (await call("route",app="QQ.exe"))["mode"]=="profile"
             assert not (await call("window_apply", plan="invalid"))["ok"]
             assert not (await call("window_preview", binding="expired",action="text.append",
                                    params={"child_hwnd":101,"text":"合成样本"}))["ok"]

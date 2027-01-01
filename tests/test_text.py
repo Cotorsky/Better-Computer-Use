@@ -213,6 +213,15 @@ class NativeTextGuard(unittest.TestCase):
         with self.assertRaisesRegex(text._Stop, "SENSITIVE_TARGET"):
             text._safe_target("mock.exe", {"chain": [[1, 1, "Edit"], [3, 8, "#32770"]]})
 
+    def test_rich_or_unknown_mode_refused_before_any_contents(self):
+        self.d._number=Mock(return_value=0)
+        for mode in (0,2,3,6,10,18,34):
+            self.d._control_message=Mock(return_value=mode)
+            with self.subTest(mode=mode), self.assertRaisesRegex(text._Stop,"RICH_RULE_REQUIRED"):
+                self.d.edit_state(10,"RICHEDIT50W")
+            self.d._control_message.assert_called_once_with(10,text._TEXTMODE)
+            self.assertFalse(self.d.write_attempted)
+
     def test_password_and_selection_protection_precedes_any_content_read(self):
         self.d._number = Mock(return_value=42)
         self.d._control_message = Mock()
@@ -251,6 +260,20 @@ class NativeTextGuard(unittest.TestCase):
 @unittest.skipUnless(sys.platform == "win32" and os.getenv("BCU_LIVE_TEXT") == "1",
                      "Only an explicitly requested synthetic off-screen sample")
 class TextLiveTests(unittest.TestCase):
+    def test_default_rich_mode_cannot_be_accessed_via_plain_append(self):
+        from bcu import desktop
+        with scroll._fixture("rich-fixture") as sample:
+            b=desktop.bind_window(**sample)["binding"]
+            try:
+                children=desktop.inspect_controls(b)["controls"]
+                targets=[c for c in children if c["class_name"] in scroll._RICH_EDIT]
+                self.assertEqual(len(targets),2)
+                for c in targets:
+                    out=text.text_action(sample["hwnd"],sample["pid"],"append",c["hwnd"],text="测试")
+                    self.assertEqual(out["error"],"RICH_RULE_REQUIRED",out)
+                    self.assertFalse(out["write_attempted"])
+            finally: desktop.release_window(b)
+
     def test_plan_keeps_original_text_local_and_handles_multiline_chinese(self):
         from bcu import desktop, live
         with scroll._fixture("text-fixture") as sample, patch.dict(

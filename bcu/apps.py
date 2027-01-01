@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 
+from . import catalog
 from ._comfy import comfy_json
 from ._vscode import vscode_snapshot
 
@@ -132,7 +133,9 @@ _ROUTES = {
     },
 }
 
+_ROUTES.update(catalog.application_routes())
 _ALIASES = {
+    **catalog.ALIASES,
     "afterfx": "after_effects", "explorer": "explorer", "资源管理器": "explorer", "pyside6":"qt",
     "notepadplusplus":"notepad++","npp":"notepad++",
     "文件资源管理器": "explorer", "chrome": "browser",
@@ -147,8 +150,7 @@ def app_route(app: str) -> dict:
     """Describe preferred interfaces without contacting, activating or launching apps."""
     if not isinstance(app, str):
         raise ValueError("app must be a string")
-    key = app.strip().casefold().removesuffix(".exe")
-    key = "".join(c for c in key if c not in " _-")
+    key = catalog.normalize(app)
     key = _ALIASES.get(key, key)
     if key == "all":
         return {"routes": [app_route(name) for name in _ROUTES]}

@@ -8,7 +8,7 @@ try:
 except ImportError:  # Python SDK 1.x
     from mcp.server.fastmcp import FastMCP as MCPServer
 from .policy import READS, WRITES, Plans, denied
-from . import live
+from . import live, __version__, catalog
 
 server = MCPServer("Better Computer Use", instructions=(
     "Prefer application-specific routes. Never fall back to global input. "
@@ -28,7 +28,7 @@ window_plans = live.WindowPlans()
 def _rule_counts():
     from ._appfiles import configured_path,read_json_bytes
     counts={}
-    for kind in ("control","widget","qt","wpf","electron"):
+    for kind in ("control","widget","qt","wpf","electron","chromium","owner","rich","viewport"):
         key="BCU_"+kind.upper()+"_RULES"
         if not os.getenv(key):
             counts[kind]=0
@@ -46,12 +46,18 @@ def _rule_counts():
 def bcu_capabilities() -> dict:
     """Inspect policy, not hardware availability. Invoke system reads to probe hardware."""
     from .apps import app_route
-    return {"transport": "stdio", "version":"0.5.0", "profile":os.getenv("BCU_PROFILE","standalone"),
+    return {"transport": "stdio", "version":__version__, "profile":os.getenv("BCU_PROFILE","standalone"),
+            "catalog_entries":len(catalog.PROFILES), "discovery_grants_permissions":False,
             "global_input": False, "arbitrary_window_writes": False,
             "editor_configured":bool(os.getenv("BCU_EDITOR_EXE")),
+            "everything_configured":bool(os.getenv("BCU_EVERYTHING_EXE")),
             "qt_rules_configured":bool(os.getenv("BCU_QT_RULES")),
             "wpf_rules_configured":bool(os.getenv("BCU_WPF_RULES")),
             "electron_rules_configured":bool(os.getenv("BCU_ELECTRON_RULES")),
+            "chromium_rules_configured":bool(os.getenv("BCU_CHROMIUM_RULES")),
+            "owner_rules_configured":bool(os.getenv("BCU_OWNER_RULES")),
+            "viewport_rules_configured":bool(os.getenv("BCU_VIEWPORT_RULES")),
+            "rich_rules_configured":bool(os.getenv("BCU_RICH_RULES")),
             "declared_rule_counts":_rule_counts(),
             "direct_text_requires_ime":False,
             "applications": {r["app"]: r["mode"] for r in app_route("all")["routes"]},
@@ -71,8 +77,29 @@ def bcu_capabilities() -> dict:
 
 
 @server.tool()
+def bcu_app_inventory(include_installed: bool = False) -> dict:
+    """On explicit request, list running catalog matches. Set include_installed only for an installation inventory. No titles, paths, command lines or automatic grants."""
+    from .inventory import inventory
+    return inventory(include_installed)
+
+
+@server.tool()
+def bcu_everything_search(query: str, limit: int = 0) -> dict:
+    """Explicit user request only. Literal local Everything search in a trusted configured instance. Counts by default, names only if requested (limit 1..10). Never launch, open or modify files."""
+    from .everything import everything_search
+    return everything_search(query,limit)
+
+
+@server.tool()
+def bcu_app_sessions(app: str) -> dict:
+    """Read audio sessions for ONE known product and exact system media source for supported players. Never substitute a default player or device."""
+    from .diagnostics import sessions
+    return sessions(app,_system)
+
+
+@server.tool()
 def bcu_route(app: str = "all", goal: str = "", binding: str = "") -> dict:
-    """Choose by binding and goal: inspect, live, tabs, refresh, click, check, append, select, reveal, scroll.up/down, create, copy, move, diagnose. System: volume, audio, media, brightness, input, wifi."""
+    """Choose by binding and goal: inspect, live, tabs, refresh, click, expand, collapse, check, append, select, rich.append, rich.select, reveal, scroll.up/down, create, copy, move, diagnose. Per-app: audio or media. System: volume, audio, media, brightness, input, wifi."""
     from .apps import app_route
     try:
         if binding or goal:
@@ -225,6 +252,52 @@ def bcu_uia_tree(binding: str, limit: int = 60) -> dict:
 
 
 @server.tool()
+def bcu_window_diagnose(binding: str, limit: int = 120) -> dict:
+    """Read one bound application's native and UIA role counts. No screenshots, names or control text. A pattern, application family or visible role is not a write permission."""
+    from .diagnostics import diagnose
+    return diagnose(binding,limit,_rule_counts())
+
+
+@server.tool()
+def bcu_viewport_capabilities(binding: str, limit: int = 160) -> dict:
+    """Read scrollable viewport candidates. Only an exact local rule permits viewport.scroll {rule,lines:+1 or -1} with a single-use window plan."""
+    from . import viewport,desktop
+    from .support import family
+    from .viewport_rules import candidate_host
+    def inspect(w):
+        if not candidate_host(w,catalog.backend(w,family(w))):
+            return denied("USE_APP_SPECIFIC_ROUTE")
+        return viewport.inspect_viewport(w.hwnd,w.pid,limit)
+    return desktop._with_binding(binding,inspect)
+
+
+@server.tool()
+def bcu_chromium_capabilities(binding: str, limit: int = 80) -> dict:
+    """Read packaged Chromium control candidates. Browser tabs use their existing extension. No code injection, debugging or text input."""
+    from . import chromium,desktop
+    def inspect(w):
+        from .support import family
+        if catalog.backend(w,family(w)) not in ("chromium","win32") or not w.class_name.startswith("Chrome_WidgetWin_"):
+            return denied("USE_APP_SPECIFIC_ROUTE")
+        return chromium.inspect_chromium(w.hwnd,w.pid,limit)
+    return desktop._with_binding(binding,inspect)
+
+
+@server.tool()
+def bcu_rich_status(binding: str, child_hwnd: int) -> dict:
+    """Inspect supported RichEdit length, selection and rule status without returning document contents."""
+    from . import richtext,desktop
+    return desktop._with_binding(binding,lambda w:richtext.rich_status(w,child_hwnd))
+
+
+@server.tool()
+def bcu_rich_find(binding: str, child_hwnd: int, rule: str, needle: str) -> dict:
+    """Find supplied nonsensitive text in a specifically approved RichEdit. Return counts and unique range only. Do not use to discover unknown text."""
+    from . import richtext,desktop
+    return desktop._with_binding(binding,lambda w:richtext.rich_find(w,child_hwnd,rule,needle))
+
+
+@server.tool()
 def bcu_window_support(binding: str, limit: int = 80) -> dict:
     """Triage ONE bound window. Class/style candidates only, no values, screenshots, UIA invocation, or authorizations. A preview is still required."""
     from .support import window_support
@@ -268,13 +341,16 @@ def bcu_editor_status(binding: str, child_hwnd: int) -> dict:
 
 
 @server.tool()
-def bcu_text_preview(binding: str, text: str, child_hwnd: int = 0, widget: str = "", qt_rule: str = "", electron_rule: str = "", wpf_rule: str = "") -> dict:
-    """Preview authorized Unicode append without changing input method. Specify exactly one native control or approved component. Does not press Enter or submit."""
+def bcu_text_preview(binding: str, text: str, child_hwnd: int = 0, widget: str = "", qt_rule: str = "", electron_rule: str = "", wpf_rule: str = "", chromium_rule: str = "", rich_rule: str = "") -> dict:
+    """Preview direct Unicode. Specify child_hwnd (plus rich_rule for formatted text) OR one approved widget, qt_rule, wpf_rule, electron_rule or chromium_rule. No IME, clipboard, key events or form submission."""
     from . import desktop, scroll
-    if (sum(map(bool,(child_hwnd,widget,qt_rule,electron_rule,wpf_rule)))!=1 or not text or len(text)>1024 or
+    if (sum(map(bool,(child_hwnd,widget,qt_rule,electron_rule,wpf_rule,chromium_rule)))!=1
+            or (rich_rule and not child_hwnd) or not text or len(text)>1024 or
             any(0xd800<=ord(c)<=0xdfff for c in text)):
         return denied("ONE_TEXT_TARGET_REQUIRED")
     def route(window):
+        if chromium_rule:
+            return {"ok":True,"action":"chromium.append"}
         if wpf_rule:
             return {"ok":True,"action":"wpf.append"}
         if electron_rule:
@@ -288,6 +364,10 @@ def bcu_text_preview(binding: str, text: str, child_hwnd: int = 0, widget: str =
                      and x["visible"] and x["enabled"]),None)
         if not target:
             return denied("TEXT_CONTROL_NOT_FOUND")
+        if rich_rule:
+            if target["class_name"] not in scroll._RICH_EDIT:
+                return denied("RICHEDIT_REQUIRED")
+            return {"ok":True,"action":"rich.append"}
         if scroll._class_hint(target["class_name"]) in scroll._EDIT_CLASSES:
             return {"ok":True,"action":"text.append"}
         if target["class_name"]=="Scintilla" and window.executable.casefold()=="notepad++.exe":
@@ -296,8 +376,10 @@ def bcu_text_preview(binding: str, text: str, child_hwnd: int = 0, widget: str =
     result=desktop._with_binding(binding,route)
     if not result.get("ok"):
         return result
-    rule = qt_rule or wpf_rule or electron_rule
+    rule = qt_rule or wpf_rule or electron_rule or chromium_rule
     params={"rule":rule} if rule else ({"widget":widget} if widget else {"child_hwnd":child_hwnd})
+    if rich_rule:
+        params["rule"]=rich_rule
     out=window_plans.preview(binding,result["action"],{**params,"text":text})
     return {**out,"uses_ime":False,"simulated_keystrokes":False,"clipboard":False}
 
@@ -316,7 +398,7 @@ def bcu_explorer_status(binding: str, tab_id: int = 0) -> dict:
 
 @server.tool()
 def bcu_window_preview(binding: str, action: str, params: dict[str, Any]) -> dict:
-    """Authorized targets only. explorer.refresh/select {tab_id?,item for select}, scroll.up/down {child_hwnd,lines?}, list.select/control.select/report.reveal {child_hwnd,index}, control.check {child_hwnd,checked}, control.invoke {child_hwnd}. qt.* and wpf.* check/select/scroll {rule,checked/index/lines}. wpf.scroll and electron.scroll allow lines +1 or -1. Configured editor.scroll/select require child_hwnd plus first_line or start/end. Opted-in widget.* require widget. For text use bcu_text_preview. No secrets."""
+    """Authorized targets only. explorer.refresh/select {tab_id?,item for select}, scroll.up/down {child_hwnd,lines?}, list.select/control.select/report.reveal {child_hwnd,index}, control.check {child_hwnd,checked}, control.invoke {child_hwnd}. qt.* and wpf.* check/select/scroll {rule,checked/index/lines}. wpf, electron and chromium scroll by +1 or -1 step. chromium.expand {rule,expanded}, chromium.select {rule}. owner.* {child_hwnd,lines/index/path}. rich.select {child_hwnd,rule,start,end,expect_text?} uses UTF-16 units. editor.scroll/select need child_hwnd plus first_line or start/end. widget.* need widget. For text use bcu_text_preview. No secrets."""
     return window_plans.preview(binding, action, params)
 
 

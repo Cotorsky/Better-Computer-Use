@@ -28,6 +28,7 @@ _Stop = scroll._Stop
 _MAX_APPEND, _MAX_BUFFER = 1024, 16384  # UTF-16 code units
 _GETTEXT, _GETLENGTH = 0xD, 0xE
 _SELECTION, _INSERT, _LIMIT = 0xB0, 0xC2, 0xD5
+_TEXTMODE = 0x0400 + 90  # EM_GETTEXTMODE, both parameters are zero
 _LIST_GET, _LIST_SET = 0x188, 0x186
 _SENSITIVE = {
     "credentialuibroker.exe", "consent.exe", "logonui.exe", "winlogon.exe",
@@ -123,7 +124,7 @@ class _Control(scroll._Desktop):
             wparam, lparam = 1, ct.addressof(buf)  # Retain native undo where supported.
         elif message == _LIST_SET and self.write_attempted and type(item) is int and 0 <= item <= 65534:
             wparam = item
-        elif message not in (_SELECTION, _LIMIT, _GETLENGTH, _LIST_GET):
+        elif message not in (_SELECTION, _LIMIT, _GETLENGTH, _LIST_GET, _TEXTMODE):
             raise _Stop("INVALID_CONTROL_MESSAGE")
         result = ct.c_size_t()
         if not self._send(child, message, wparam, lparam, scroll._FLAGS, 250, ct.byref(result)):
@@ -139,6 +140,10 @@ class _Control(scroll._Desktop):
     def edit_state(self, child, name):
         if self._number(child, scroll._EM_PASSWORD):
             raise _Stop("MASKED_CONTROL")
+        if name in scroll._RICH_EDIT and self._control_message(child,_TEXTMODE) & 3 != 1:
+            # RichEdit defaults to rich text. A missing mode or TM_RICHTEXT
+            # requires the separately authorized TOM path, even for ASCII.
+            raise _Stop("RICH_RULE_REQUIRED")
         caret = self.caret(child)
         length = self._control_message(child, _GETLENGTH)
         limit = self._control_message(child, _LIMIT)

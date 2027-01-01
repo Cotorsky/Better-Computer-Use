@@ -688,7 +688,7 @@ def _sample_window(mode="fixture"):
         if extended:
             # Load only system DLLs in this private sample. Do not inject into other apps.
             libraries = [ct.WinDLL(dll, winmode=0x800) for dll in ("riched20.dll", "msftedit.dll")]
-            rich = [create(0, kind, initial, styles | 0x44, x, 5, 250, 174, root, n, None, None)
+            rich = [create(0, kind, "" if text else initial, styles | 0x44, x, 5, 250, 174, root, n, None, None)
                     for n, x, kind in [(103, 535, "RichEdit20W"), (104, 800, "RICHEDIT50W")]]
             if not all(rich) or not libraries:
                 raise _Stop("RICH_SAMPLE_INIT_FAILED")
@@ -703,6 +703,12 @@ def _sample_window(mode="fixture"):
                     raise _Stop("SAMPLE_INIT_FAILED")
                 # The fixture seeds its own caret. No controller can reposition it.
                 seed = _bind(user, "SendMessageW", wt.LPARAM, _P, _U, wt.WPARAM, wt.LPARAM)
+                seed_text = _bind(user,"SetWindowTextW",_I,_P,wt.LPCWSTR)
+                for h in rich:
+                    # This fixture is for plain text only. Real formatted TOM
+                    # fixtures live in rich_sample.py and never switch modes.
+                    if seed(h,0x0400+89,1,0) or not seed_text(h,initial):
+                        raise _Stop("SAMPLE_PLAIN_MODE_UNAVAILABLE")
                 for h in (edit, *rich):
                     seed(h, 0xB1, len(initial), len(initial))  # EM_SETSEL
                 seed(selected, 0xB1, 0, 4)

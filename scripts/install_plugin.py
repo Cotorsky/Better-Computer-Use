@@ -6,14 +6,16 @@ import datetime as dt
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+import re
+import stat
 import shutil
 import subprocess
 import sys
 import tempfile
 import tomllib
 
-from bcu_profile import HOME_NAME, NAME, ID, MARKET, VERSION, cache_dir, home_dir, read_service
+from bcu_profile import HOME_NAME, NAME, ID, MARKET, VERSION, PREVIOUS, cache_dir, home_dir, read_service
 from register import change, AUDIO, WINDOWS, CONTROLS
 from check_plugin import inspect
 
@@ -29,7 +31,14 @@ WINDOW_ACTIONS = ",".join((
 ))
 RULE_FILES = {"BCU_CONTROL_RULES":"control.json", "BCU_WIDGET_RULES":"widgets.json",
               "BCU_QT_RULES":"qt.json", "BCU_WPF_RULES":"wpf.json",
-              "BCU_ELECTRON_RULES":"electron.json"}
+              "BCU_ELECTRON_RULES":"electron.json", "BCU_RICH_RULES":"rich.json",
+              "BCU_OWNER_RULES":"owner.json", "BCU_CHROMIUM_RULES":"chromium.json",
+              "BCU_VIEWPORT_RULES":"viewport.json"}
+OPTIONAL = ("chromium.append,chromium.expand,chromium.scroll,chromium.select,rich.append,rich.select,"
+            "owner.scroll,owner.select,owner.reveal,owner.expand,owner.collapse,"
+            "editor.scroll,editor.select,editor.append,viewport.scroll")
+PATH_KEYS = frozenset((*ENV_PATHS,*RULE_FILES,"BCU_EDITOR_EXE","BCU_EVERYTHING_EXE"))
+POLICY_KEYS = PATH_KEYS | {"BCU_WINDOW_ACTIONS","BCU_ALLOW_ACTIONS","BCU_CAPTURE"}
 
 
 def write_json(file, data):
@@ -58,15 +67,51 @@ def command(home, *args):
     return json.loads(res.stdout)
 
 
-def preferences(home, existing, active):
-    env={k:str(existing.get(k,"")) for k in ENV_PATHS}
-    env["BCU_CAPTURE"]="1" if active else "0"
-    env["BCU_ALLOW_ACTIONS"]=SYSTEM if active else ""
-    env["BCU_WINDOW_ACTIONS"]=WINDOW_ACTIONS if active else ""
+def _local_absolute(value):
+    """Reject network, device, stream and traversal syntax before doing any file I/O."""
+    if type(value) is not str or not value or not value.isprintable():
+        return False
+    win=PureWindowsPath(value)
+    if win.drive or os.name=="nt":
+        if not win.is_absolute() or not re.fullmatch("[a-zA-Z]:",win.drive):
+            return False
+    elif not Path(value).is_absolute():
+        return False
+    if any(part==".." or part.endswith(("."," ")) or set(part)&set('*?:"<>|')
+           for part in win.parts[1:]):
+        return False
+    return not (os.path.isreserved(value) if hasattr(os.path,"isreserved") else win.is_reserved())
+
+
+def preferences(home, existing, overrides=None):
+    """A fresh install has no capture or writes. Upgrades keep the previous grants exactly."""
+    if overrides is not None and (type(overrides) is not dict or not set(overrides)<=POLICY_KEYS):
+        raise ValueError("Unknown policy keys")
+    env={k:existing.get(k,"") for k in ENV_PATHS}
+    env["BCU_CAPTURE"]=existing.get("BCU_CAPTURE","0")
+    env["BCU_ALLOW_ACTIONS"]=existing.get("BCU_ALLOW_ACTIONS","")
+    env["BCU_WINDOW_ACTIONS"]=existing.get("BCU_WINDOW_ACTIONS","")
+    for k in ("BCU_EDITOR_EXE","BCU_EVERYTHING_EXE"):
+        if k in existing:
+            env[k]=existing[k]
     env["BCU_VSCODE_MANUAL_ONLY"]="1"
     env["BCU_PROFILE"]="plugin"
     for key,filename in RULE_FILES.items():
-        env[key]=existing.get(key) or str(home/"bcu-rules"/filename)
+        env[key]=existing.get(key,str(home/"bcu-rules"/filename))
+    env.update(overrides or {})
+    if any(type(v) is not str or "\0" in v or "\n" in v or "\r" in v for v in env.values()):
+        raise ValueError("Expected literal single-line string settings")
+    if env["BCU_CAPTURE"] not in ("0","1"):
+        raise ValueError("BCU_CAPTURE must be 0 or 1")
+    for k,allowed in (("BCU_WINDOW_ACTIONS",WINDOW_ACTIONS+","+OPTIONAL),
+                      ("BCU_ALLOW_ACTIONS",SYSTEM+",brightness.set,wifi.connect")):
+        requested=env[k].split(",") if env[k] else []
+        if len(requested)!=len(set(requested)) or not set(requested)<=set(allowed.split(",")):
+            raise ValueError("Invalid or duplicate actions in "+k)
+    for k in PATH_KEYS:
+        value=env.get(k)
+        if value and not _local_absolute(value):
+            raise ValueError("Expected an absolute local path for "+k)
     return env
 
 
@@ -77,7 +122,7 @@ def runtime(destination):
     if Path(sys.executable)!=python or sys.prefix==sys.base_prefix:
         raise RuntimeError("Run with .venv/Scripts/python.exe")
     lib=original/"Lib/site-packages"
-    if set(p.name for p in lib.glob("*.pth"))!={"pywin32.pth"}:
+    if set(p.name for p in lib.glob("*.pth"))-{"distutils-precedence.pth"}!={"pywin32.pth"}:
         raise RuntimeError("Unexpected .pth file. Rebuild a clean project virtual environment.")
     if any((lib/p).exists() for p in ("sitecustomize.py","usercustomize.py")):
         raise RuntimeError("Unexpected startup customizations")
@@ -90,6 +135,7 @@ def runtime(destination):
         +"version = "+sys.version.split()[0]+"\n",encoding="utf8")
     target=destination/"Lib/site-packages"
     ignored=shutil.ignore_patterns("__pycache__","*.pyc","*.pyo","pip","pip-*.dist-info",
+                                   "distutils-precedence.pth",
                                    ".env","direct_url.json","*.log","*.chm","demos","Demos","demo",
                                    "test","tests","bcu","better_computer_use-*.dist-info")
     shutil.copytree(lib,target,ignore=ignored)
@@ -119,9 +165,14 @@ def prepare(source,home,env):
     for file in ("workbench_ui.pyw","bcu_profile.py","check_policy.py","check_plugin.py","verify_installed.py"):
         (folder/"scripts").mkdir(exist_ok=True)
         shutil.copy2(ROOT/"scripts"/file,folder/"scripts"/file)
-    vsix=ROOT/"dist/better-computer-use-status-0.4.0.vsix"
-    if vsix.is_file():
-        shutil.copy2(vsix,folder/vsix.name)
+    from build_vsix import build, verify
+    vsix_name,vsix_bytes=build()
+    verify(vsix_bytes,vsix_bytes)
+    (folder/vsix_name).write_bytes(vsix_bytes)
+    shutil.copytree(ROOT/"examples",folder/"examples",ignore=shutil.ignore_patterns("*.local.*","*.private.*"))
+    for name in ("LICENSE","SECURITY.md","CHANGELOG.md","CONTRIBUTING.md","README.en.md"):
+        if (ROOT/name).is_file():
+            shutil.copy2(ROOT/name,folder/name)
     runtime(folder/"runtime")
     spec=json.loads((ROOT/"plugin/mcp.template.json").read_bytes())
     server=spec["mcpServers"]["bcu"]
@@ -135,22 +186,50 @@ def prepare(source,home,env):
 
 
 def verify_files(folder):
+    if folder.resolve()!=folder.absolute():
+        raise RuntimeError("Linked package root")
+    actual=set()
+    for base,dirs,files in os.walk(folder,followlinks=False):
+        for name in [*dirs,*files]:
+            item=Path(base)/name
+            entry=item.lstat()
+            if (stat.S_ISLNK(entry.st_mode) or
+                    getattr(entry,"st_file_attributes",0) & getattr(stat,"FILE_ATTRIBUTE_REPARSE_POINT",0)):
+                raise RuntimeError("Unexpected package link")
+        for name in files:
+            item=Path(base)/name
+            actual.add(item.relative_to(folder).as_posix())
+    if "contents.json" not in actual:
+        raise RuntimeError("Missing package index")
     index=json.loads((folder/"contents.json").read_bytes())
+    if not isinstance(index,dict) or not {".mcp.json",".codex-plugin/plugin.json"}<=index.keys():
+        raise RuntimeError("Missing package index")
+    for extra in actual-set(index)-{"contents.json"}:
+        path=Path(extra)
+        cache=re.fullmatch(r"(.+)\.cpython-\d{2,4}(?:\.opt-[12])?\.pyc",path.name)
+        if (path.parent.name=="__pycache__" and cache and
+                (path.parent.parent/(cache[1]+".py")).as_posix() in index):
+            continue
+        raise RuntimeError("Unindexed file in plugin: "+extra)
     for name,digest in index.items():
         file=folder/name
-        if not file.is_file() or hashlib.sha256(file.read_bytes()).hexdigest()!=digest:
+        if (Path(name).is_absolute() or ".." in Path(name).parts or ":" in name or
+                not file.is_file() or file.is_symlink() or hashlib.sha256(file.read_bytes()).hexdigest()!=digest):
             raise RuntimeError("Copy mismatch: "+name)
     return len(index)
 
 
-def registration(home,source):
-    registered=command(home,"marketplace","add",str(source))
-    if registered.get("marketplaceName")!=MARKET:
-        raise RuntimeError("Unexpected marketplace")
+def registration(home,source,registered=False):
+    if not registered:
+        added=command(home,"marketplace","add",str(source))
+        if added.get("marketplaceName")!=MARKET:
+            raise RuntimeError("Unexpected marketplace")
     installed=command(home,"add",ID)
     if (installed.get("pluginId")!=ID or installed.get("version")!=VERSION
             or Path(installed["installedPath"]).resolve()!=cache_dir(home).resolve()):
         raise RuntimeError("Unexpected plugin path or version")
+    if (cache_dir(home)/"contents.json").read_bytes()!=(source/"plugins"/NAME/"contents.json").read_bytes():
+        raise RuntimeError("CLI cache differs from local package")
     return verify_files(cache_dir(home))
 
 
@@ -158,7 +237,7 @@ def rehearsal():
     with tempfile.TemporaryDirectory(prefix="bcu-rehearsal-",ignore_cleanup_errors=True) as tmp:
         home=Path(tmp)
         source=home/HOME_NAME
-        prepare(source,home,preferences(home,{},False))
+        prepare(source,home,preferences(home,{}))
         files=registration(home,source)
         result=inspect(home)
         print(json.dumps(dict(copied_files=files,**result),ensure_ascii=True))
@@ -169,11 +248,20 @@ def rehearsal():
         print("Temporary uninstall verified")
 
 
+def _check_service_policy(service):
+    allowed={"command","args","env","startup_timeout_sec","tool_timeout_sec","enabled"}
+    if (not isinstance(service,dict) or service.get("enabled",True) is not True or
+            not set(service)<=allowed or type(service.get("env")) is not dict or
+            not set(service["env"])<=POLICY_KEYS | {"BCU_VSCODE_MANUAL_ONLY","BCU_PROFILE"}):
+        raise ValueError("Disabled or custom MCP service preserved. Review its restrictions first.")
+
+
 def _legacy(raw):
     config=tomllib.loads(raw.decode("utf-8-sig"))
     if ID in config.get("plugins",{}) or MARKET in config.get("marketplaces",{}):
         raise ValueError("Existing BCU plugin preserved")
     old=config["mcp_servers"]["bcu"]
+    _check_service_policy(old)
     if (old["args"]!=["-I","-m","bcu.server"] or
             Path(old["command"])!=ROOT/".venv/Scripts/python.exe"):
         raise ValueError("Unrecognized legacy BCU registration")
@@ -193,12 +281,50 @@ def _same_unrelated(previous,now):
     return old==new
 
 
-def migrate(apply=False):
+def _verify_rollback_config(original,config):
+    """Never move the files behind a live registration after concurrent edits."""
+    try:
+        current=config.read_bytes()
+        if _same_unrelated(original,current):
+            return current
+    except (OSError,ValueError,UnicodeError):
+        pass
+    raise RuntimeError("Concurrent Codex settings change. Preserved the current registration, "
+                       "package files and backup for inspection. No rollback was attempted.")
+
+
+def ensure_rules(home,env,trusted=None):
+    """Only create previously missing empty rule files in the managed directory."""
+    directory=home/"bcu-rules"
+    if directory.resolve()!=directory:
+        raise ValueError("Unexpected linked rule directory")
+    for key in RULE_FILES:
+        if not env.get(key):
+            continue
+        path=Path(env[key])
+        if path.parent!=directory:
+            if not path.is_file():
+                raise ValueError("Missing external rule file: "+key)
+            continue
+        if path.resolve()!=path or path.name!=RULE_FILES[key]:
+            raise ValueError("Unexpected rule file: "+key)
+        empty={"apps":[]} if key=="BCU_WIDGET_RULES" else {"version":1,"rules":[]}
+        if path.exists() and not (trusted or {}).get(key):
+            if (not path.is_file() or path.stat().st_nlink!=1 or path.stat().st_size>65536 or
+                    json.loads(path.read_text(encoding="utf-8-sig"))!=empty):
+                raise ValueError("Refusing to activate a previously unconfigured rule file: "+key)
+        if not path.exists():
+            directory.mkdir(exist_ok=True)
+            with path.open("x",encoding="utf8") as stream:
+                json.dump(empty,stream)
+
+
+def migrate(apply=False,overrides=None):
     home=home_dir().resolve(strict=True)
     config=home/"config.toml"
     original=config.read_bytes()
     _,old=_legacy(original)
-    env=preferences(home,old,True)
+    env=preferences(home,old,overrides)
     source=home/HOME_NAME
     legacy=home/"skills"/NAME
     if config.is_symlink() or legacy.is_symlink() or source.exists() or cache_dir(home).exists():
@@ -213,13 +339,7 @@ def migrate(apply=False):
     if (backup/"config.toml").read_bytes()!=original:
         raise RuntimeError("Concurrent change during backup")
     print("Backup",backup,flush=True)
-    for k in RULE_FILES:
-        d = {"apps":[]} if k == "BCU_WIDGET_RULES" else {"version":1,"rules":[]}
-        path=Path(env[k])
-        if not path.exists():
-            path.parent.mkdir(parents=True,exist_ok=True)
-            with path.open("x",encoding="utf8") as stream:
-                json.dump(d,stream)
+    ensure_rules(home,env,{**old,**(overrides or {})})
     archived=False
     try:
         prepare(source,home,env)
@@ -240,8 +360,8 @@ def migrate(apply=False):
         result=inspect(home)
         print(json.dumps(dict(copied_files=files,**result),ensure_ascii=True))
     except BaseException:
-        current=config.read_bytes()
-        if _same_unrelated(original,current):
+        current=_verify_rollback_config(original,config)
+        if current!=original:
             write_config(config,original,current)
         if archived and not legacy.exists():
             (backup/NAME).rename(legacy)
@@ -251,12 +371,123 @@ def migrate(apply=False):
         raise
 
 
+def existing_install(home,cfg):
+    """Accept only this installer's previous or current local plugin and its intact cache."""
+    root=home/HOME_NAME
+    market=cfg.get("marketplaces",{}).get(MARKET,{})
+    entry=cfg.get("plugins",{}).get(ID,{})
+    if (not entry.get("enabled") or market.get("source_type")!="local" or
+            Path(market.get("source","").removeprefix("\\\\?\\")).resolve()!=root or
+            root.resolve()!=root or "bcu" in cfg.get("mcp_servers",{})):
+        raise ValueError("Existing plugin or marketplace is not a managed active local installation")
+    package=root/"plugins"/NAME
+    manifest=json.loads((package/".codex-plugin/plugin.json").read_bytes())
+    version=manifest["version"]
+    if manifest["name"]!=NAME or version not in (PREVIOUS,VERSION):
+        raise ValueError("Unknown version or origin")
+    cache=cache_dir(home,version)
+    if (package.resolve()!=package or cache.resolve()!=cache or
+            (package/"contents.json").read_bytes()!=(cache/"contents.json").read_bytes()):
+        raise ValueError("Unmanaged package or local manifest changes")
+    verify_files(package)
+    verify_files(cache)
+    current=read_service(home)
+    _check_service_policy(current)
+    if Path(current["command"])!=cache/"runtime/Scripts/python.exe":
+        raise ValueError("Installed runtime mismatch")
+    return version,current["env"]
+
+
+def deploy(apply=False,overrides=None):
+    home=home_dir().resolve(strict=True)
+    config=home/"config.toml"
+    if config.resolve()!=config or (home/"backups").resolve()!=home/"backups":
+        raise RuntimeError("Unexpected configuration link")
+    original=config.read_bytes() if config.exists() else b""
+    base=tomllib.loads(original.decode("utf-8-sig"))
+    if "bcu" in base.get("mcp_servers",{}):
+        return migrate(apply,overrides)
+    source=home/HOME_NAME
+    previous=None
+    old={}
+    if ID in base.get("plugins",{}) or MARKET in base.get("marketplaces",{}):
+        previous,old=existing_install(home,base)
+    elif source.exists() or cache_dir(home).exists() or cache_dir(home,PREVIOUS).exists():
+        raise RuntimeError("Unregistered BCU files found. Preserve and inspect them before installing.")
+    if (home/"skills"/NAME).exists():
+        raise RuntimeError("Standalone skill without managed service found")
+    env=preferences(home,old,overrides)
+    print("Version",previous or "fresh","->",VERSION,flush=True)
+    print("Capture",env["BCU_CAPTURE"],"system",env["BCU_ALLOW_ACTIONS"],"windows",env["BCU_WINDOW_ACTIONS"])
+    if not apply:
+        print("Preview only. No files changed.")
+        return
+    if previous==VERSION and env==old:
+        print(json.dumps(inspect(home),ensure_ascii=True))
+        print("Unchanged managed installation verified")
+        return
+    backup=home/"backups"/("bcu-upgrade-"+dt.datetime.now().strftime("%Y%m%d-%H%M%S-%f"))
+    backup.mkdir(parents=True)
+    print("Backup",backup,flush=True)
+    (backup/"config.toml").write_bytes(original)
+    if not config.exists():
+        config.touch(exist_ok=False)
+    ensure_rules(home,env,{**old,**(overrides or {})})
+    pending=backup/"pending"
+    prepared=prepare(pending,home,env)
+    verify_files(prepared)
+    if config.read_bytes()!=original:
+        raise RuntimeError("Concurrent Codex configuration edit before upgrade")
+    if previous:
+        # Check the source again immediately before the rename. All destinations
+        # are fixed children of this installation's own backup directory.
+        if existing_install(home,base)!=(previous,old):
+            raise RuntimeError("Concurrent change to existing BCU installation")
+        source.rename(backup/"marketplace")
+    swapped=False
+    try:
+        pending.rename(source)
+        swapped=True
+        count=registration(home,source,registered=bool(previous))
+        if read_service(home)["env"]!=env or not _same_unrelated(original,config.read_bytes()):
+            raise RuntimeError("User settings preservation failed")
+        result=inspect(home)
+        print(json.dumps(dict(files=count,previous=previous,**result),ensure_ascii=True))
+    except BaseException as failure:
+        _verify_rollback_config(original,config)
+        if swapped and source.exists() and source.resolve()==source:
+            source.rename(backup/"failed-marketplace")
+        if previous:
+            (backup/"marketplace").rename(source)
+            if swapped:
+                restored=command(home,"add",ID)
+                if restored.get("version")!=previous:
+                    raise RuntimeError("Recovery needs the saved marketplace and config backup") from failure
+                verify_files(cache_dir(home,previous))
+        elif cache_dir(home).exists() and cache_dir(home).resolve()==cache_dir(home):
+            cache_dir(home).rename(backup/"failed-cache")
+        current=_verify_rollback_config(original,config)
+        if current!=original:
+            write_config(config,original,current)
+        raise
+
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rehearse",action="store_true")
     parser.add_argument("--apply",action="store_true")
+    parser.add_argument("--policy",type=Path,help="Local JSON overrides. Omit to keep existing permissions.")
     args=parser.parse_args()
     if args.rehearse:
         rehearsal()
     else:
-        migrate(args.apply)
+        policy=None
+        if args.policy is not None:
+            if not _local_absolute(str(args.policy.absolute())):
+                sys.exit("Expected a local JSON file")
+            if args.policy.stat().st_size>65536:
+                sys.exit("Policy file too large")
+            policy=json.loads(args.policy.read_text(encoding="utf-8-sig"))
+            if type(policy) is not dict:
+                sys.exit("Expected a JSON object")
+        deploy(args.apply,policy)

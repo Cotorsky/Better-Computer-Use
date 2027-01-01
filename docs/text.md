@@ -2,7 +2,7 @@
 
 在已经绑定的后台窗口内，`text.append` 把 Unicode 文字追加到现有内容末尾，`list.select` 选中一个列表项。两者均通过目标控件的原生 API 工作，不模拟键盘、鼠标，不使用剪贴板，不申请前台焦点。执行路径不需要截图。
 
-0.5.0 推荐先用 `bcu_window_support` 检查目标，再调用 `bcu_text_preview(binding, text, child_hwnd=...)`。它根据实际控件选择路径，生成原有窗口计划。也可用一个已核准的 `qt_rule`、`wpf_rule`、`electron_rule` 或 `widget` 代替子窗口句柄，不能混用。这些接口不经过拼音组合和候选词，不需要修改 Windows 键盘布局。预演只保留一个有效计划，后续用 `bcu_window_apply` 提交一次。
+1.0 推荐先用 `bcu_window_support` 检查目标，再调用 `bcu_text_preview(binding, text, child_hwnd=...)`。已核准的[富文本控件](richtext.md)需要同时提交 `child_hwnd` 和 `rich_rule`。还可用一个已核准的 `qt_rule`、`wpf_rule`、`electron_rule`、`chromium_rule` 或 `widget` 代替子窗口句柄，不能混用。这些接口不经过拼音组合和候选词，不需要修改 Windows 键盘布局。每个绑定只保留一个有效计划，后续用 `bcu_window_apply` 提交一次。
 
 ## Windows Forms 包装控件
 
@@ -36,7 +36,9 @@
 
 ## 追加条件与隐私边界
 
-支持原生 Unicode `Edit`、`RichEdit20W`、`RICHEDIT50W`。只接受插入点已经位于文本末尾且没有选区的控件。遇到活动选区、选区未知、插入点位于中间、密码掩码、只读、自动大小写转换、嵌入对象、受保护窗口或已知凭证对话框时拒绝。这个检查不能识别所有第三方应用中的机密字段。不要用于密码、验证码或其他敏感信息。
+支持原生 Unicode `Edit`。对于 `RichEdit20W` 和 `RICHEDIT50W`，1.0 会先用 [EM_GETTEXTMODE](https://learn.microsoft.com/en-us/windows/win32/controls/em-gettextmode) 核实控件确实处于纯文本模式。若为富文本或模式未知，则在读取正文前拒绝普通追加并提示 `RICH_RULE_REQUIRED`。正式接口从不修改控件模式。富文本另见[格式校验与范围选择](richtext.md)。
+
+只接受插入点已经位于文本末尾且没有选区的控件。遇到活动选区、选区未知、插入点位于中间、密码掩码、只读、自动大小写转换、嵌入对象、受保护窗口或已知凭证对话框时拒绝。这个检查不能识别所有第三方应用中的机密字段。不要用于密码、验证码或其他敏感信息。
 
 **预演时本机工作进程会短暂读取目标控件的已有文本。** 这是为了核对位置并发现预演后的同长度修改。原文留在短生命周期的本机工作进程里。计划只保留状态摘要、动作参数和窗口绑定，不回传原文或摘要。新增文字仍属于调用请求，可能出现在调用方的对话记录中。
 

@@ -11,6 +11,15 @@ build/
 *.jpg
 .env*
 *.local.*
+*.private.*
+local/
+policy.json
+*.credential*
+*.pem
+*.pfx
+*.key
+*.sqlite*
+.mcp.json
 .pytest_cache/
 .vscode/
 !extensions/vscode/.vscode/

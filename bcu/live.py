@@ -8,14 +8,17 @@ import secrets
 import threading
 import time
 
-from . import desktop, widgets, listview, editor
+from . import desktop, widgets, listview, editor, owner_rules, catalog
 from .policy import denied
 from .wpf_rules import WPF_ACTIONS, valid_wpf
 from .thirdparty_rules import QT_ACTIONS, valid_qt
 
 ELECTRON_ACTIONS = {"electron.append","electron.scroll"}
+CHROMIUM_ACTIONS = frozenset({"chromium.append","chromium.scroll","chromium.expand","chromium.select"})
+RICH_ACTIONS = frozenset({"rich.append","rich.select"})
+NEW_ACTIONS = CHROMIUM_ACTIONS | RICH_ACTIONS | owner_rules.ACTIONS | {"viewport.scroll"}
 EXTENDED = ({"text.append", "list.select", "control.check", "control.select", "control.invoke"} | QT_ACTIONS | ELECTRON_ACTIONS | WPF_ACTIONS
-            | widgets.ACTIONS | editor.ACTIONS | listview.ACTIONS)
+            | widgets.ACTIONS | editor.ACTIONS | listview.ACTIONS | NEW_ACTIONS)
 ACTIONS = {"explorer.refresh", "explorer.select", "scroll.up", "scroll.down"} | EXTENDED
 
 
@@ -107,6 +110,17 @@ def _validate(action, params):
     if action in ELECTRON_ACTIONS:
         from .electron_native import valid
         return valid(action,params)
+    if action in CHROMIUM_ACTIONS:
+        from .chromium import valid
+        return valid(action,params)
+    if action in RICH_ACTIONS:
+        from .richtext import valid_rich
+        return valid_rich(action,params)
+    if action in owner_rules.ACTIONS:
+        return owner_rules.valid(action,params)
+    if action=="viewport.scroll":
+        from .viewport import valid_viewport
+        return valid_viewport(action,params)
     if action.startswith("explorer.") and "tab_id" in params:
         if not desktop._integer(params["tab_id"], 1, 0xffffffff):
             return False
@@ -149,12 +163,53 @@ def _dispatch(window, action, params, guard=None):
 def _dispatch_locked(window, action, params, guard=None):
     if not _background(window):
         return denied("BACKGROUND_REQUIRED")
+    from .support import family
+    from .text import _SENSITIVE, _RESTRICTED_CLASSES
+    if window.executable.casefold() in _SENSITIVE or window.class_name.casefold() in _RESTRICTED_CLASSES:
+        return {**denied("SENSITIVE_TARGET"),"outcome_unknown":False}
+    product=family(window)
+    if product in ("codex","unverified_host"):
+        return {**denied("HOST_WINDOW_READ_ONLY"),"outcome_unknown":False}
+    kind=catalog.backend(window,product)
+    web=window.class_name.startswith("Chrome_WidgetWin_")
+    # Apply the same product boundary even if a caller bypasses the route advice.
+    if (kind in ("helper","inspect_only","browser","after_effects","photoshop","eagle",
+                 "excel","vscode","blender","comfyui") or
+            (kind=="explorer")!=action.startswith("explorer.") or
+            (kind=="notepad++")!=(action in editor.ACTIONS) or
+            (action in QT_ACTIONS and kind!="qt") or
+            (action in WPF_ACTIONS and kind!="wpf") or
+            (action in ELECTRON_ACTIONS and kind!="electron") or
+            (action=="chromium.select" and product!="win32") or
+            (action in widgets.ACTIONS and not (kind in ("qt","electron","chromium")
+                                              or kind=="win32" and web))):
+        return {**denied("USE_APP_SPECIFIC_ROUTE"),"outcome_unknown":False}
+    if action=="viewport.scroll":
+        from .viewport_rules import candidate_host
+        if not candidate_host(window,kind):
+            return {**denied("USE_APP_SPECIFIC_ROUTE"),"outcome_unknown":False}
+        from .viewport import viewport_action
+        return viewport_action(window,action,params,guard)
+    if action in CHROMIUM_ACTIONS:
+        if not web or kind not in ("chromium","win32"):
+            return {**denied("USE_APP_SPECIFIC_ROUTE"),"outcome_unknown":False}
+        from .chromium import chromium_action
+        return chromium_action(window,action,params,guard)
+    if action in owner_rules.ACTIONS:
+        if web or kind not in ("owner_only","win32"):
+            return {**denied("USE_APP_SPECIFIC_ROUTE"),"outcome_unknown":False}
+        from .ownerdraw import owner_action
+        return owner_action(window,action,params,guard)
+    if action in RICH_ACTIONS:
+        if web or kind not in ("win32","owner_only"):
+            return {**denied("USE_APP_SPECIFIC_ROUTE"),"outcome_unknown":False}
+        from .richtext import rich_action
+        return rich_action(window,action,params,guard)
     # A caller cannot bypass the chosen application route by feeding a child
     # handle directly to a generic Edit/ListBox/WM_COMMAND operation.
     if action in {"scroll.up","scroll.down","text.append","list.select","report.reveal",
                   "control.check","control.select","control.invoke"}:
-        from .support import family
-        if family(window) != "win32" or window.class_name.startswith("Chrome_WidgetWin_"):
+        if kind != "win32" or web:
             return {**denied("USE_APP_SPECIFIC_ROUTE"),"outcome_unknown": False}
     if action in widgets.ACTIONS:
         return widgets.widget_action(window, action, params, guard)
@@ -232,7 +287,7 @@ class WindowPlans:
                 key = secrets.token_urlsafe(24)
                 self.pending[key] = _Plan(binding, action, params, deepcopy(guard), now + 30)
                 # Release unsubmitted text even if the server stays idle.
-                if "text" in params:
+                if "text" in params or "expect_text" in params:
                     timer = threading.Timer(30, self._forget, (key,))
                     timer.daemon = True
                     timer.start()

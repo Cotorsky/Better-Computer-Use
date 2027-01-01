@@ -1,13 +1,48 @@
 {
-  "version": "0.5.0",
+  "version": "1.0.0",
   "scope": "test evidence only; no automatic permissions",
   "records": [
     {
       "app": "codex",
       "method": "local_marketplace",
       "evidence": "temporary_profile_and_real_app_server",
-      "verified": ["plugin_install", "plugin_owned_skill", "33_tools", "single_server", "selective_legacy_restore"],
+      "verified": ["plugin_install", "plugin_owned_skill", "41_tools", "single_server", "selective_legacy_restore", "policy_preservation", "rollback"],
       "excluded": ["hot_reload_existing_chat"]
+    },
+    {
+      "app": "electron-packaged",
+      "method": "host and ASAR identity with native UIA",
+      "evidence": "isolated_application_fixture",
+      "verified": ["append_to_empty", "expand_collapse", "scroll_both_directions", "audited_selection_fixture_only", "stale_selection_rejected"],
+      "excluded": ["general_messaging_clients", "arbitrary_click", "web_scripts", "ordinary_focusable_lists"]
+    },
+    {
+      "app": "viewport",
+      "method": "CUIAutomation8 ScrollPattern",
+      "evidence": "isolated_wpf_and_electron",
+      "verified": ["identify", "vertical_small_step", "independent_percentage_readback"],
+      "excluded": ["browser_tab", "arbitrary_percentage", "multiple_matching_controls"]
+    },
+    {
+      "app": "richtext",
+      "method": "Windows TOM range with UIA readback",
+      "evidence": "private_desktop_fixture",
+      "verified": ["known_phrase", "utf16_selection", "repeat_append", "bold_italic_color_underline", "reject_unknown_boundary"],
+      "excluded": ["active_word_document", "arbitrary_rich_web_editor", "full_text_export"]
+    },
+    {
+      "app": "owner_draw",
+      "method": "typed native list and tree operations",
+      "evidence": "offscreen_separate_process",
+      "verified": ["fixed_list_scroll", "single_selection", "report_reveal", "loaded_tree_expand_collapse"],
+      "excluded": ["pixel_verification", "canvas", "cold_branch_expansion"]
+    },
+    {
+      "app": "everything",
+      "method": "bounded Query2W",
+      "evidence": "separate_synthetic_ipc_endpoint",
+      "verified": ["unicode_query", "count_only", "limited_names", "reject_operators"],
+      "excluded": ["live_index", "real_user_filenames", "search_history"]
     },
     {
       "app": "winforms",

@@ -32,15 +32,26 @@ while ($queue.Count -gt 0) {
     try {
         if ($el.Current.ProcessId -ne $owner -or $el.Current.IsPassword) { $skipped++; continue }
         $type = $el.Current.ControlType.ProgrammaticName.Split('.')[-1]
+        $framework=$el.Current.FrameworkId
+        if ($framework -notin @('Win32','WinForm','XAML','WPF','Qt','Qt5','Qt6','Chrome','Chromium','MSAA','WinUI','DirectUI','Firefox')) {
+            $framework='other'
+        }
         $nodes.Add(@{
             depth=$depth
             role=$type
+            framework=$framework
             enabled=$el.Current.IsEnabled
             offscreen=$el.Current.IsOffscreen
+            can_select_item=[bool]$el.GetCurrentPropertyValue([Windows.Automation.AutomationElement]::IsSelectionItemPatternAvailableProperty)
+            can_toggle=[bool]$el.GetCurrentPropertyValue([Windows.Automation.AutomationElement]::IsTogglePatternAvailableProperty)
+            can_expand=[bool]$el.GetCurrentPropertyValue([Windows.Automation.AutomationElement]::IsExpandCollapsePatternAvailableProperty)
+            can_value=[bool]$el.GetCurrentPropertyValue([Windows.Automation.AutomationElement]::IsValuePatternAvailableProperty)
+            can_text=[bool]$el.GetCurrentPropertyValue([Windows.Automation.AutomationElement]::IsTextPatternAvailableProperty)
+            keyboard_focusable=$el.Current.IsKeyboardFocusable
             can_scroll=[bool]$el.GetCurrentPropertyValue([Windows.Automation.AutomationElement]::IsScrollPatternAvailableProperty)
             can_invoke=[bool]$el.GetCurrentPropertyValue([Windows.Automation.AutomationElement]::IsInvokePatternAvailableProperty)
         })
-        if ($depth -ge 12 -or ($queue.Count + $examined) -ge $limit) { $truncated=$true; continue }
+        if ($depth -ge 22 -or ($queue.Count + $examined) -ge $limit) { $truncated=$true; continue }
         $child=$walker.GetFirstChild($el)
         while ($null -ne $child) {
             $queue.Enqueue(@($child,($depth+1)))
