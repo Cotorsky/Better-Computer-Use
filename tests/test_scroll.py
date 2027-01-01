@@ -139,12 +139,15 @@ class NativeGuardTests(unittest.TestCase):
         child = 0x40000000
         scroll._validate_class("Edit", "Edit", child | 4)
         scroll._validate_class("ListBox", "ListBox", child)
+        for name in ("RichEdit20W", "RICHEDIT50W"):
+            scroll._validate_class(name, name, child | 4)
         for name, real, style in [
             ("Edit", "Edit", child), ("Edit", "Edit", child | 0x24),
             ("Edit", "Edit", 4), ("Edit", "CustomEdit", child | 4),
             ("ListBox", "ListBox", child | 0x10), ("ListBox", "ListBox", child | 0x20),
             ("ListBox", "ListBox", child | 0x200), ("ListBox", "ListBox", child | 0x2000),
-            ("ComboLBox", "ComboLBox", child), ("RichEdit20W", "RichEdit20W", child),
+            ("ComboLBox", "ComboLBox", child), ("RichEdit20A", "RichEdit20A", child | 4),
+            ("RichEdit20W", "RichEdit20W", child), ("RICHEDIT50W", "RICHEDIT50W", child | 0x24),
         ]:
             with self.subTest(name=name, style=style), self.assertRaises(scroll._Stop):
                 scroll._validate_class(name, real, style)
@@ -201,6 +204,46 @@ class NativeGuardTests(unittest.TestCase):
         d.move(203, "ListBox", 9, 4)
         d._number.assert_called_once_with(203, scroll._LB_SET_TOP, 4, 0)
 
+    def test_rich_edit_uses_lines_even_when_the_scrollbar_uses_pixels(self):
+        d = object.__new__(scroll._Desktop)
+        d._number = Mock(side_effect=[0, 100, 5])
+
+        def pixels(_, bar, output):
+            self.assertEqual(bar, 1)
+            output._obj.maximum = 1449
+            output._obj.page = 167
+            output._obj.position = 72
+            return True
+
+        d._scroll = pixels
+        self.assertEqual(d.position(302, "RICHEDIT50W"), (5, 100, 99))
+        self.assertEqual(d.pixel_range, [1449, 167, 72])
+        self.assertFalse(d.at_bottom)
+
+    def test_only_expected_list_item_accessibility_event_is_classified_separately(self):
+        d = object.__new__(scroll._Desktop)
+        d.expected_list_item = (12, 4)
+        d.list_item_focus_events = d.focus_changes = d.foreground_changes = 0
+        d._event(scroll._FOCUS, 12, -4, 4)
+        self.assertEqual(d.list_item_focus_events, 1)
+        self.assertEqual(d.focus_changes, 0)
+        for event in ((12, -4, 3), (11, -4, 4), (12, 0, 4), (12, -4, 0)):
+            d._event(scroll._FOCUS, *event)
+        self.assertEqual(d.focus_changes, 4)
+
+    def test_background_action_does_not_mask_key_focus_change(self):
+        d = object.__new__(scroll._Desktop)
+        d.source_accessibility_events=d.focus_changes=0
+        d.foreground=lambda: 42
+        d._focus_state=lambda tid: (42, 45)
+        d._source_event(45, -4, 3, 42, (42, 45))
+        self.assertEqual((d.source_accessibility_events,d.focus_changes),(1,0))
+        for event in ((45, -4, 0), (47,-4,2), (45,0,2)):
+            d._source_event(*event,42,(42,45))
+        d._focus_state=lambda tid:(42, 47)
+        d._source_event(45, -4, 3, 42, (42, 45))
+        self.assertEqual(d.focus_changes,4)
+
 
 @unittest.skipUnless(sys.platform == "win32" and os.getenv("BCU_LIVE_SCROLL") == "1",
                      "Explicit opt-in for the independent off-screen sample")
@@ -209,7 +252,8 @@ class ScrollLiveTests(unittest.TestCase):
         report = scroll.self_test()
         self.assertTrue(report["ok"], report)
         self.assertTrue(report["separate_process"])
-        self.assertEqual(report["positions"], {"Edit": [0, 5, 0], "ListBox": [0, 5, 0]})
+        self.assertEqual(report["positions"], {kind: [0, 5, 0] for kind in
+                                               ("Edit", "ListBox", "RichEdit20W", "RICHEDIT50W")})
         self.assertEqual(report["foreground_changes_seen"], 0)
         self.assertEqual(report["focus_changes_seen"], 0)
 

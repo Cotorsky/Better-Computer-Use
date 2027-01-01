@@ -19,12 +19,33 @@ class PlanTests(unittest.TestCase):
 
     def test_bad_arguments_do_not_start_worker(self):
         for kwargs in (dict(action="open"), dict(action="status", apply=True),
-                       dict(item="foo"), dict(expected_state="bad"), dict(apply=1)):
+                       dict(item="foo"), dict(expected_state="bad"), dict(apply=1),
+                       dict(tab_id="12"), dict(tab_id=True), dict(tab_id=-1)):
             self.assertFalse(ex.explorer_action(5, 7, **kwargs)["ok"])
         for name in ("", "a/b", "x:y", "..", "  ", "CON", "a*", r"c:\dir\a", "NUL.txt"):
             self.assertFalse(ex.explorer_action(5, 7, "select", item=name)["ok"])
         self.assertFalse(ex.explorer_action(False, 7)["ok"])
         self.run.assert_not_called()
+
+    def test_folder_filters_have_no_io_and_require_local_absolute_paths(self):
+        for folder in (None, "relative", "C:relative", r"C:\..\sibling",
+                       r"\\server\share\folder", r"\\?\C:\dir", r"C:\folder:stream",
+                       r"C:\a*\b", r"C:\CON", r"C:\folder."):
+            self.assertFalse(ex.explorer_tabs(5, 7, folder=folder)["ok"])
+        self.run.assert_not_called()
+        self.run.return_value = {"ok": True, "tabs": []}
+        self.assertTrue(ex.explorer_tabs(5, 7, folder=r"C:\safe\folder")["ok"])
+        data = self.run.call_args.args[0]
+        self.assertEqual(data["folder"], r"C:\safe\folder")
+        self.assertFalse(data["apply"])
+
+    def test_changing_tab_invalidates_one_use_plan(self):
+        token = ex.explorer_action(5, 7, "refresh", tab_id=22)["state_token"]
+        for tab in (23, 22):
+            result = ex.explorer_action(5, 7, "refresh", tab_id=tab,
+                                        apply=True, expected_state=token)
+            self.assertEqual(result["error"], "INVALID_OR_EXPIRED_STATE")
+        self.run.assert_called_once()
 
     def test_expiry_and_binding(self):
         with patch.object(ex.time, "monotonic", return_value=1):
@@ -73,7 +94,8 @@ class ShellTests(unittest.TestCase):
         self.args["action"] = "status"
         report = ex._execute(self.args, lambda: self.state(selected=1), self.guard)
         self.assertEqual(report, {"ok": True, "action": "status", "hwnd": 5, "pid": 7,
-                                  "minimized": True, "item_count": 20, "selected_count": 1})
+                                  "minimized": True, "tab_id": 12, "item_count": 20,
+                                  "selected_count": 1})
         self.assertEqual(self.view.mock_calls, [])
 
     def test_block_refresh_during_preview_and_if_selection_changed(self):
@@ -132,13 +154,6 @@ class ShellTests(unittest.TestCase):
         self.view.SelectItem.assert_called_once_with(b"target", 0x40000001)
         self.view.Refresh.assert_not_called()
 
-    def test_duplicate_shell_targets_are_rejected(self):
-        app = Mock()
-        app.Windows.return_value.Count = 2
-        app.Windows.return_value.Item.return_value.HWND = 5
-        with self.assertRaisesRegex(ex._Refused, "AMBIGUOUS"):
-            ex._single_browser(app, 5)
-
     def test_worker_timeouts_are_uncertain(self):
         with patch.object(subprocess, "Popen") as run:
             child = run.return_value
@@ -160,6 +175,89 @@ class ShellTests(unittest.TestCase):
                                   "outcome": "not_applied"})
 
 
+class TabTests(unittest.TestCase):
+    def setUp(self):
+        self.host = ex._Host(10, 20, "started", True, ((11, 21), (12, 22)))
+        self.first = Mock()
+        self.second = Mock()
+
+    def test_select_requires_unambiguous_target(self):
+        with self.assertRaisesRegex(ex._Refused, "AMBIGUOUS_OR_UNSUPPORTED_TABS"):
+            self.host.target(0)
+        with self.assertRaisesRegex(ex._Refused, "TAB_NOT_FOUND"):
+            self.host.target(999)
+        self.assertEqual(self.host.target(12)[3:5], (12, 22))
+        single = ex._Host(10, 20, "started", True, ((11, 21),))
+        self.assertEqual(single.target(0), single.target(11))
+
+    def test_native_children_follow_ancestry_not_order_or_visibility(self):
+        owns = lambda tab, view: tab + 10 == view
+        pairs = ex._pair_children(10, [12, 11], [21, 22], owns)
+        self.assertEqual(pairs, self.host.pairs)
+        self.assertEqual(ex._pair_children(10, [], [20], owns), ((10, 20),))
+        for tabs, views, check in [([11], [21, 22], owns),
+                                   ([11, 12], [21, 22], lambda t, v: v == 21),
+                                   ([11, 12], [21, 22], lambda t, v: True),
+                                   ([11, 12], [21, 23], owns)]:
+            with self.assertRaisesRegex(ex._Refused, "AMBIGUOUS"):
+                ex._pair_children(10, tabs, views, check)
+
+    def views(self, rows):
+        windows = Mock(Count=len(rows))
+        windows.Item.side_effect = lambda i: SimpleNamespace(HWND=rows[i][0], result=rows[i][1:])
+        app = Mock()
+        app.Windows.return_value = windows
+        with patch.object(ex, "_browser_view", side_effect=lambda entry: entry.result):
+            return ex._views(app, self.host)
+
+    def test_com_mapping_is_unique_and_independent_of_enumeration_order(self):
+        matched = self.views([(10, 12, 22, self.second), (77, 101, 102, Mock()),
+                              (10, 11, 21, self.first)])
+        self.assertEqual(matched, {11: self.first, 12: self.second})
+
+    def test_mismatched_missing_or_duplicate_com_tabs_fail_closed(self):
+        first = (10, 11, 21, self.first)
+        for rows in ([first], [first, first], [first, (10, 12, 21, self.second)],
+                     [first, (11, 12, 22, self.second)]):
+            with self.assertRaises(ex._Refused):
+                self.views(rows)
+
+    def test_known_path_matching_exposes_only_matching_tab(self):
+        private_path = r"C:\known"
+        first = ex._State((*self.host.target(11), "opaque1"), 5, 0, self.first)
+        second = ex._State((*self.host.target(12), "opaque2"), 7, 1, self.second)
+        with (patch.object(ex, "_native", return_value=self.host),
+              patch.object(ex, "_views", return_value={11: self.first, 12: self.second}),
+              patch.object(ex, "_from_view", side_effect=[first, second, None, second])):
+            all_tabs = ex._catalog(None, self.host, "")
+            filtered = ex._catalog(None, self.host, private_path)
+        self.assertEqual(len(all_tabs["tabs"]), 2)
+        self.assertEqual(filtered["matched_count"], 1)
+        self.assertEqual(filtered["tabs"], [{"tab_id": 12, "supported": True,
+                                             "item_count": 7, "selected_count": 1}])
+        for private in (private_path, "opaque1", "opaque2"):
+            self.assertNotIn(private, str(filtered))
+            self.assertNotIn(private, str(all_tabs))
+
+    def test_tab_replacement_invalidates_even_matching_counts(self):
+        changed = ex._Host(10, 20, "started", True, ((11, 21), (12, 99)))
+        before = ex._State((*self.host.target(11), "same"), 5, 0, self.first)
+        after = ex._State((*changed.target(11), "same"), 5, 0, self.first)
+        args = {"key": "11" * 32, "action": "refresh", "apply": True}
+        args["digest"] = before.digest(args["key"])
+        result = ex._execute(args, Mock(return_value=after), Mock())
+        self.assertEqual(result["error"], "STALE_EXPLORER_STATE")
+        self.first.Refresh.assert_not_called()
+
+    def test_inventory_discards_result_if_view_moves(self):
+        changed = ex._Host(10, 20, "started", False, self.host.pairs)
+        with (patch.object(ex, "_native", return_value=changed),
+              patch.object(ex, "_views", return_value={11: self.first, 12: self.second}),
+              patch.object(ex, "_from_view", return_value=None)):
+            with self.assertRaisesRegex(ex._Refused, "VIEW_CHANGED"):
+                ex._catalog(None, self.host, "")
+
+
 @unittest.skipUnless(sys.platform == "win32" and os.getenv("BCU_LIVE_EXPLORER_STATUS") == "1",
                      "Explicit opt-in required for read-only Explorer state.")
 class ExplorerStatusOnly(unittest.TestCase):
@@ -174,18 +272,32 @@ class ExplorerStatusOnly(unittest.TestCase):
                 self.assertFalse(report["ok"])
                 self.assertEqual(report["outcome"], "not_applied")
                 self.assertEqual(report["foreground_changes_seen"], 0)
-                return
-            if report.get("error") in {
+            elif report.get("error") in {
                 "AMBIGUOUS_OR_UNAVAILABLE_VIEW",
                 "LOCAL_FOLDER_REQUIRED", "LOCAL_FIXED_DRIVE_REQUIRED",
             }:
                 continue
-            self.assertTrue(report["ok"], report)
-            self.assertEqual(window["minimized"], report["minimized"])
-            self.assertEqual(report["foreground_changes_seen"], 0)
-            self.assertEqual(report["action"], "status")
+            else:
+                self.assertTrue(report["ok"], report)
+                self.assertEqual(window["minimized"], report["minimized"])
+                self.assertEqual(report["foreground_changes_seen"], 0)
+                self.assertEqual(report["action"], "status")
+            catalog = ex.explorer_tabs(hwnd, window["pid"])
+            self.assertTrue(catalog["ok"], catalog)
+            self.assertEqual(catalog["foreground_changes_seen"], 0)
+            self.assertEqual(catalog["matched_count"], catalog["tab_count"])
+            for tab in catalog["tabs"]:
+                if not tab["supported"]:
+                    continue
+                status = ex.explorer_action(hwnd, window["pid"], tab_id=tab["tab_id"])
+                self.assertTrue(status["ok"], status)
+                self.assertEqual(status["tab_id"], tab["tab_id"])
+                self.assertEqual(status["foreground_changes_seen"], 0)
+                self.assertEqual(status["minimized"], window["minimized"])
+                self.assertEqual(status["selected_count"], tab["selected_count"])
+                self.assertEqual(status["item_count"], tab["item_count"])
             return
-        self.skipTest("No eligible single-tab background File Explorer window")
+        self.skipTest("No eligible background File Explorer window")
 
 
 @unittest.skipUnless(sys.platform == "win32" and os.getenv("BCU_TEST_SHELL_VIEW") == "1",

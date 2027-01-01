@@ -34,6 +34,14 @@ codex mcp get bcu
 
 --windows 只授权 explorer.refresh、explorer.select、scroll.up、scroll.down 四个动作，每次执行前仍需单独预演。--vscode 只配置隔离诊断，不安装或启动日常扩展。安装位置以实际路径为准。
 
+## 从 0.3 升级
+
+```powershell
+& $py -I scripts/register.py --upgrade --controls --manual-status --psd
+```
+
+上例只预览。经用户明确授权再加 --apply。--controls 追加 10 个动作类型，保留原来动作，自动为初次配置创建两个空规则文件。空规则不授予特定按钮或应用组件访问权。--manual-status 指向微软 VS Code 默认配置的全局存储，限制只读取手动摘要，扩展需单独安装。--psd 只允许在项目 workspace/Photoshop 中检查文件头。旧的截图及系统操作配置保持原样。
+
 ## 回退
 
 ```powershell

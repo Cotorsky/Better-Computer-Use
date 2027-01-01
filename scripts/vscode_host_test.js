@@ -22,6 +22,8 @@ exports.run = async () => {
   const id = "better-computer-use.better-computer-use-status";
   const target = vscode.extensions.getExtension(id);
   assert.ok(target);
+  const file = path.join(root, "profile", "User", "globalStorage", id, "status.json");
+  assert.equal(fs.existsSync(file), false);
   assert.equal(path.relative(path.join(root, "extensions"), path.dirname(target.extensionPath)), "");
   const uri = vscode.Uri.file(path.join(workspace, "sample.txt"));
   const diagnostics = vscode.languages.createDiagnosticCollection("bcu-fixture");
@@ -31,21 +33,28 @@ exports.run = async () => {
     await vscode.window.showTextDocument(doc);
     const range = new vscode.Range(0, 0, 0, 1);
     diagnostics.set(uri, [new vscode.Diagnostic(range, "private diagnostic", vscode.DiagnosticSeverity.Error)]);
-    await vscode.commands.executeCommand("bcu.publishSnapshot");
-    note("validating snapshot data");
+    const receipt = await vscode.commands.executeCommand("bcu.publishSnapshot");
+    note("validating snapshot data " + JSON.stringify(receipt));
+    assert.ok(receipt.ok);
     assert.ok(target.isActive);
-    const storage = path.join(root, "profile", "User", "workspaceStorage");
-    const files = fs.readdirSync(storage).map(dir => path.join(storage, dir, id, "status.json")).filter(fs.existsSync);
-    assert.equal(files.length, 1);
+    if (!fs.existsSync(file)) {
+      const alternatives = fs.readdirSync(path.join(root, "profile"), { recursive: true })
+        .filter(p => p.endsWith("status.json"));
+      note("snapshot path mismatch " + JSON.stringify(alternatives));
+    }
+    const files = [file];
     const raw = fs.readFileSync(files[0], "utf8");
+    note("snapshot field check");
     assert.doesNotMatch(raw, /sample\.txt|private diagnostic|BCU synthetic fixture/);
     const state = JSON.parse(raw);
+    note("snapshot shape " + JSON.stringify([state.mode, state.active?.diagnostics?.error, state.workspace_diagnostics?.totals?.error]));
     assert.equal(state.mode, "manual");
     assert.equal(state.active.diagnostics.error, 1);
     assert.equal(state.workspace_diagnostics.totals.error, 1);
     assert.equal(state.workspace_diagnostics.affected_files, 1);
     note("checking refreshed diagnostics");
     diagnostics.clear();
+    assert.equal(fs.readFileSync(file, "utf8"), raw);
     await vscode.commands.executeCommand("bcu.publishSnapshot");
     const clean = JSON.parse(fs.readFileSync(files[0], "utf8"));
     assert.equal(clean.workspace_diagnostics.totals.error, 0);

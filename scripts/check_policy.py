@@ -33,6 +33,11 @@ async def verify():
             if caps["enabled_window_actions"] != actions:
                 raise RuntimeError("Window actions mismatch")
             print("Window actions:", actions)
+            if cfg["env"].get("BCU_VSCODE_MANUAL_ONLY") == "1":
+                vs = await call("vscode_snapshot")
+                if vs.get("mode") == "live":
+                    raise RuntimeError("Unexpected automatic sharing")
+                print("Manual VS Code publication:", vs.get("status", "unavailable"))
             if caps["snapshot_enabled"] != (cfg["env"]["BCU_CAPTURE"] == "1"):
                 raise RuntimeError("Capture setting mismatch")
             if not caps["snapshot_enabled"]:

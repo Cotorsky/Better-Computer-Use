@@ -47,7 +47,6 @@ def _child(desktop, purelib):
     import win32con
     import win32gui as gui
     import win32process
-    from win32com.client.dynamic import Dispatch
     from win32com.shell import shell, shellcon
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from bcu import explorer
@@ -65,43 +64,68 @@ def _child(desktop, purelib):
         return False
 
     stage = 11
-    with tempfile.TemporaryDirectory(prefix="bcu-test-view-") as tmp:
+    with (tempfile.TemporaryDirectory(prefix="bcu-test-view-") as tmp,
+          tempfile.TemporaryDirectory(prefix="bcu-test-other-") as other_tmp):
         folder = Path(tmp)
+        other = Path(other_tmp)
         (folder / "one.txt").write_bytes(b"1")
-        host, browser = None, None
+        (other / "other.txt").write_bytes(b"unrelated")
+        root, browser, neighbor = None, None, None
         try:
             # Hidden private host, in-process implementation. No Shell.Application,
             # no navigation of existing windows and no ShowWindow call.
-            host = gui.CreateWindowEx(
+            root = gui.CreateWindowEx(
                 win32con.WS_EX_NOACTIVATE | win32con.WS_EX_TOOLWINDOW,
                 "Static", "BCU private view", win32con.WS_POPUP,
                 -2000, -2000, 600, 380, 0, 0, 0, None,
             )
+            host, second = [
+                gui.CreateWindowEx(0, "Static", "", win32con.WS_CHILD,
+                                   0, 0, 600, 380, root, n, 0, None)
+                for n in (101, 102)
+            ]
             stage = 12
-            browser = pythoncom.CoCreateInstance(
-                "{71F96385-DDD6-48D3-A0C1-AE06E8B055FB}", None,
-                pythoncom.CLSCTX_INPROC_SERVER, shell.IID_IExplorerBrowser,
-            )
+            def embed(parent, path):
+                instance = pythoncom.CoCreateInstance(
+                    "{71F96385-DDD6-48D3-A0C1-AE06E8B055FB}", None,
+                    pythoncom.CLSCTX_INPROC_SERVER, shell.IID_IExplorerBrowser,
+                )
+                # EBO_NOPERSISTVIEWSTATE prevents saving layout preferences.
+                instance.SetOptions(shellcon.EBO_NAVIGATEONCE | shellcon.EBO_NOTRAVELLOG | 0x80)
+                instance.Initialize(parent, (0, 0, 600, 380),
+                                    (shellcon.FVM_DETAILS, shellcon.FWF_NOWEBVIEW))
+                pidl, _ = shell.SHILCreateFromPath(str(path), 0)
+                instance.BrowseToIDList(
+                    pidl, shellcon.SBSP_SAMEBROWSER | shellcon.SBSP_WRITENOHISTORY
+                )
+                return instance
+
+            browser = embed(host, folder)
             stage = 13
-            # EBO_NOPERSISTVIEWSTATE prevents saving layout preferences.
-            browser.SetOptions(shellcon.EBO_NAVIGATEONCE | shellcon.EBO_NOTRAVELLOG | 0x80)
-            browser.Initialize(host, (0, 0, 600, 380), (shellcon.FVM_DETAILS, shellcon.FWF_NOWEBVIEW))
-            stage = 14
-            pidl, _ = shell.SHILCreateFromPath(str(folder), 0)
-            browser.BrowseToIDList(
-                pidl, shellcon.SBSP_SAMEBROWSER | shellcon.SBSP_WRITENOHISTORY
-            )
+            neighbor = embed(second, other)
             stage = 15
-            if not wait_for(lambda: browser.GetCurrentView(shell.IID_IShellView)):
+            if not wait_for(lambda: all(
+                inst.GetCurrentView(shell.IID_IShellView) for inst in (browser, neighbor)
+            )):
                 return stage
             view = browser.GetCurrentView(shell.IID_IShellView)
+            other_view = neighbor.GetCurrentView(shell.IID_IShellView)
             listing = view.QueryInterface(shell.IID_IFolderView)
             hwnd = view.GetWindow()
+            neighbor_hwnd = other_view.GetWindow()
+            topology = explorer._pair_children(
+                root, [host, second], [neighbor_hwnd, hwnd], gui.IsChild
+            )
+            frame = explorer._Host(root, os.getpid(), "fixture", False, topology)
+            native = frame.target(host)
+            neighbor_native = frame.target(second)
 
             def safe():
                 return (_isolated(desktop) and gui.IsChild(host, hwnd)
+                        and gui.IsChild(second, neighbor_hwnd)
+                        and win32process.GetWindowThreadProcessId(neighbor_hwnd)[1] == os.getpid()
                         and win32process.GetWindowThreadProcessId(hwnd)[1] == os.getpid()
-                        and not gui.IsWindowVisible(host)
+                        and not gui.IsWindowVisible(root)
                         and view.GetWindow() == hwnd)
 
             stage = 16
@@ -109,6 +133,12 @@ def _child(desktop, purelib):
                 return stage
             if listing.ItemCount(shellcon.SVGIO_SELECTION):
                 return 17
+            stage = 25
+            if not wait_for(lambda: explorer._from_view(
+                    neighbor_native, other_view, folder=str(other)).count == 1):
+                return stage
+            if explorer._from_view(neighbor_native, other_view, folder=str(folder)) is not None:
+                return stage
             (folder / "two.txt").write_bytes(b"2")
             stage = 18
             if not safe():
@@ -120,8 +150,6 @@ def _child(desktop, purelib):
             if listing.ItemCount(shellcon.SVGIO_SELECTION):
                 return stage
             wanted = folder / "two.txt"
-            document = Dispatch(view.GetItemObject(shellcon.SVGIO_BACKGROUND, pythoncom.IID_IDispatch))
-            native = (host, os.getpid(), "fixture", host, hwnd, False)
 
             class FixtureGuard:
                 def check(self):
@@ -129,7 +157,7 @@ def _child(desktop, purelib):
                         raise explorer._Refused("ISOLATION_LOST")
 
             def observe():
-                return explorer._view_state(native, view, document, wanted.name)
+                return explorer._from_view(native, view, wanted.name, str(folder))
 
             args = {"action": "select", "apply": False, "key": secrets.token_hex(32)}
             guard = FixtureGuard()
@@ -151,14 +179,21 @@ def _child(desktop, purelib):
             if (selected.GetCount() != 1 or not safe()
                     or Path(selected.GetItemAt(0).GetDisplayName(shellcon.SIGDN_FILESYSPATH)) != wanted):
                 return stage
+            stage = 26
+            other_state = explorer._from_view(neighbor_native, other_view, folder=str(other))
+            if (other_state.count != 1 or other_state.selected != 0
+                    or outcome["tab_id"] != host or other_state.public()["tab_id"] != second):
+                return stage
             return 0
         except Exception:
             return stage
         finally:
             if browser:
                 browser.Destroy()
-            if host:
-                gui.DestroyWindow(host)
+            if neighbor:
+                neighbor.Destroy()
+            if root:
+                gui.DestroyWindow(root)
 
 
 def _launch():

@@ -1,6 +1,7 @@
 """Read only the documented, short-lived VS Code status fields."""
 
 import json
+import os
 import re
 import time
 
@@ -39,6 +40,8 @@ def _workspace(data):
 def vscode_snapshot() -> dict:
     """Read an opted-in local extension snapshot. Never return stale editor state."""
     path = configured_path("BCU_VSCODE_SNAPSHOT")
+    if not path.exists():
+        return {"status": "not_published", "expires_in_seconds": 0}
     try:
         data = json.loads(read_json_bytes(path, 8192).decode("utf-8"))
         if data["schema"] not in ("bcu.vscode.1", "bcu.vscode.2"):
@@ -46,6 +49,8 @@ def vscode_snapshot() -> dict:
         mode = data["mode"]
         if mode == "stopped":
             return {"status": "stopped", "expires_in_seconds": 0}
+        if mode != "manual" and os.getenv("BCU_VSCODE_MANUAL_ONLY")=="1":
+            return {"status": "manual_only", "expires_in_seconds": 0}
         ttl = {"manual": 300, "live": 30}[mode]
         timestamp = data["updated_ms"]
         now = time.time_ns() // 1_000_000

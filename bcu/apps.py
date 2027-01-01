@@ -8,19 +8,29 @@ from ._vscode import vscode_snapshot
 __all__ = ["app_route", "comfy_json", "vscode_snapshot"]
 
 _ROUTES = {
+    "qt": {
+        "mode": "opt_in_provider", "interface": "PySide6 QtProvider",
+        "probe": ["bcu_control_capabilities"], "verify": ["verified","foreground_changes_seen"],
+        "steps": ["仅使用应用主动注册的 Qt 控件。不要对未适配的 Qt 窗口直接执行 UIA SetValue。"],
+    },
+    "electron": {
+        "mode": "opt_in_provider", "interface": "Electron local page provider",
+        "probe": ["bcu_control_capabilities"], "verify": ["verified","foreground_changes_seen"],
+        "steps": ["仅对预先适配的本地页面操作，按组件名绑定，不向其他应用注入脚本。"],
+    },
     "explorer": {
         "mode": "bound_window",
         "interface": "Shell.Application / Shell view",
         "probe": ["bcu_explorer_status"],
         "verify": ["selected_count", "minimized", "foreground_changes_seen"],
-        "steps": ["仅操作绑定的单标签文件夹。先读状态，再预演。刷新不得更换选择，选中需要明确指定目标。"],
+        "steps": ["先枚举标签，多标签须指定交叉验证过的 tab_id。先读状态，再预演。刷新不得更换选择，选中需要明确指定目标。"],
     },
     "win32": {
         "mode": "bound_window",
         "interface": "Win32 native control",
         "probe": ["bcu_inspect_controls"],
         "verify": ["before", "after", "verified"],
-        "steps": ["仅对已验证的传统列表或多行文本框预演滚动，不模拟鼠标、按键或自由点击。"],
+        "steps": ["通过控件类型和规则验证后，按需预演原生文本追加、列表或下拉选择、复选框、刷新或滚动。"],
     },
     "eagle": {
         "mode": "host_handoff",
@@ -43,7 +53,7 @@ _ROUTES = {
     "photoshop": {
         "mode": "host_handoff",
         "interface": "Photoshop MCP",
-        "probe": ["photoshop_list_documents", "photoshop_get_document_info", "photoshop_get_layers"],
+        "probe": ["photoshop_ping", "photoshop_list_documents", "photoshop_get_document_info", "photoshop_get_layers"],
         "verify": ["photoshop_get_document_info", "photoshop_get_preview"],
         "steps": [
             "通过宿主现有 MCP 核对文档 ID、图层和画布。",
@@ -68,7 +78,7 @@ _ROUTES = {
         "probe": ["bcu_vscode_snapshot", "bcu_vscode_diagnostics"],
         "verify": ["status", "age_seconds", "expires_in_seconds", "workspace_diagnostics"],
         "steps": [
-            "用户通过配套扩展发布摘要，并在 MCP 环境中设置 BCU_VSCODE_SNAPSHOT。",
+            "仅使用用户手动发布的编辑器摘要。BCU_VSCODE_SNAPSHOT 指向全局存储中的 status.json。",
             "只读取有效快照，核对 active 和 workspace_diagnostics。计数仅涵盖编辑器已报告的问题。",
             "此扩展不读取正文、不执行命令、不改动编辑器。",
         ],
@@ -111,7 +121,7 @@ _ROUTES = {
 }
 
 _ALIASES = {
-    "afterfx": "after_effects", "explorer": "explorer", "资源管理器": "explorer",
+    "afterfx": "after_effects", "explorer": "explorer", "资源管理器": "explorer", "pyside6":"qt",
     "文件资源管理器": "explorer", "chrome": "browser",
     "ae": "after_effects", "aftereffects": "after_effects", "adobeaftereffects": "after_effects",
     "ps": "photoshop", "adobephotoshop": "photoshop",

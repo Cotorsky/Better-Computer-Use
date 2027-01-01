@@ -8,8 +8,11 @@
 | --- | --- | --- |
 | 单列标准 `ListBox` | [LB_GETTOPINDEX](https://learn.microsoft.com/en-us/windows/win32/controls/lb-gettopindex) | [LB_SETTOPINDEX](https://learn.microsoft.com/en-us/windows/win32/controls/lb-settopindex) 指定首个可见项 |
 | 多行标准 `Edit` | [EM_GETFIRSTVISIBLELINE](https://learn.microsoft.com/en-us/windows/win32/controls/em-getfirstvisibleline) | [EM_LINESCROLL](https://learn.microsoft.com/en-us/windows/win32/controls/em-linescroll) 指定垂直行数，水平改变量为零 |
+| 多行 Unicode `RichEdit20W`、`RICHEDIT50W` | 查询首个可见行和滚动条的像素范围 | 按显示行移动，独立核对像素边界，不假设每行等高 |
 
-只接受精确匹配的窗口类和系统报告的实际类。密码框、单行输入框、自绘列表、多列列表、无数据列表、Rich Edit、浏览器页面、滚动容器及其他自绘界面都不在范围内。多行文本按控件报告的显示行计数，自动换行会影响结果。控件必须能报告一致的行数、首行位置及垂直滚动范围。
+只接受精确匹配的窗口类和系统报告的实际类。密码框、单行输入框、自绘列表、多列列表、无数据列表、其他 Rich Edit 变体、浏览器页面及其他自绘界面都不在范围内。多行文本按控件报告的显示行计数，自动换行会影响结果。控件必须能报告一致的行数、首行位置及垂直滚动范围。Rich Edit 接近底部时可能提前触及像素边界，实际移动行数小于请求行数时会返回 `clipped_at_bottom=true` 和实际的 `after`。
+
+文字追加和列表单选另有独立授权与校验，参见[中文追加与列表单选](text.md)。
 
 ## 使用方式
 
@@ -44,7 +47,7 @@
 
 ## 验证
 
-默认测试使用模拟对象，不打开任何窗口。独立样本测试在单独进程中先创建屏幕外窗口，然后让常规绑定和控件检查接口发现其 `ListBox` 及 `Edit`。样本不接收用户选择的程序、不提供专用滚动处理器。向下和向上滚动后应分别回读 `0 → 5 → 0`，并且没有观察到前台或焦点变化。
+默认测试使用模拟对象，不打开任何窗口。独立样本测试在单独进程中先创建屏幕外窗口，然后让常规绑定和控件检查接口发现其 `ListBox`、`Edit`、`RichEdit20W` 及 `RICHEDIT50W`。样本不接收用户选择的程序、不提供专用滚动处理器。向下和向上滚动后应分别回读 `0 → 5 → 0`，并且没有观察到前台或焦点变化。
 
 ```powershell
 python -m bcu.scroll --self-test

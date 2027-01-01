@@ -1,5 +1,5 @@
 {
-  "version": "0.3.0.dev1",
+  "version": "0.4.0.dev1",
   "scope": "test evidence only; no automatic permissions",
   "records": [
     {
@@ -40,16 +40,12 @@
       "method": "Extension API",
       "evidence": "isolated_extension_host",
       "verified": [
-        "activation",
-        "diagnostics_1_to_0",
-        "stop",
-        "private_desktop_json",
-        "private_desktop_typescript",
-        "private_desktop_javascript"
+        "manual_only_installed",
+        "isolated_diagnostics",
+        "parallel_blender_check"
       ],
       "excluded": [
-        "daily_profile",
-        "live_timer_in_host"
+        "daily_workspace_contents"
       ]
     },
     {
@@ -68,12 +64,13 @@
     {
       "app": "browser",
       "method": "host_handoff",
-      "evidence": "route_only",
+      "evidence": "edge_extension_inventory",
       "verified": [
-        "routing"
+        "edge_tabs_enumerated"
       ],
       "excluded": [
-        "live_app"
+        "chrome_live",
+        "user_page_write"
       ]
     },
     {
@@ -91,12 +88,12 @@
     {
       "app": "photoshop",
       "method": "host_handoff",
-      "evidence": "route_only",
+      "evidence": "synthetic_header",
       "verified": [
-        "routing"
+        "psd_psb_metadata"
       ],
       "excluded": [
-        "live_app"
+        "live_document"
       ]
     },
     {
@@ -155,10 +152,11 @@
         "minimized_status",
         "existing_selection_guard",
         "isolated_refresh",
-        "isolated_select"
+        "isolated_select",
+        "isolated_two_views"
       ],
       "excluded": [
-        "multi_tab",
+        "daily_multi_tab_write",
         "selection_replacement"
       ]
     },
@@ -167,15 +165,52 @@
       "method": "Edit/ListBox",
       "evidence": "separate_process_fixture",
       "verified": [
-        "preview",
-        "vertical_scroll",
-        "readback",
-        "focus_guard",
-        "replay_denied"
+        "edit_and_richedit_zh_append",
+        "list_select",
+        "scroll",
+        "uia_controls_refresh",
+        "checkbox",
+        "combobox",
+        "focus_guard"
       ],
       "excluded": [
-        "third_party_renderers",
-        "arbitrary_input"
+        "arbitrary_click",
+        "password",
+        "replace_selection"
+      ]
+    },
+    {
+      "app": "qt",
+      "version": "6.12.1",
+      "method": "local opt-in provider",
+      "evidence": "independent_app_fixture",
+      "verified": [
+        "append",
+        "invoke",
+        "check",
+        "select",
+        "scroll"
+      ],
+      "excluded": [
+        "unregistered_app",
+        "generic_UIA_write"
+      ]
+    },
+    {
+      "app": "electron",
+      "version": "41.0.0",
+      "method": "local opt-in provider",
+      "evidence": "independent_app_fixture",
+      "verified": [
+        "append",
+        "invoke",
+        "check",
+        "select",
+        "scroll"
+      ],
+      "excluded": [
+        "unregistered_app",
+        "generic_UIA_write"
       ]
     }
   ]

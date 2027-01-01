@@ -33,7 +33,11 @@ def bcu_capabilities() -> dict:
             "system_reads": sorted(READS), "system_previews": sorted(WRITES),
             "enabled_writes": sorted(plans.enabled()),
             "enabled_window_actions": live.enabled(),
+            "window_action_types": sorted(live.ACTIONS),
+            "control_rules_configured": bool(os.getenv("BCU_CONTROL_RULES")),
+            "widget_rules_configured": bool(os.getenv("BCU_WIDGET_RULES")),
             "isolated_vscode_configured": bool(os.getenv("BCU_VSCODE_EXE")),
+            "psd_inspection_configured": bool(os.getenv("BCU_PSD_ROOT")),
             "snapshot_enabled": os.getenv("BCU_CAPTURE") == "1",
             "excel_export_configured": bool(os.getenv("BCU_EXCEL_ROOT")),
             "blender_configured": bool(os.getenv("BCU_BLENDER_ROOT") and os.getenv("BCU_BLENDER_EXE")),
@@ -43,7 +47,7 @@ def bcu_capabilities() -> dict:
 
 @server.tool()
 def bcu_route(app: str = "all", goal: str = "", binding: str = "") -> dict:
-    """List adapters or choose by binding/goal: inspect, live, refresh, select, scroll.up/down, create, copy, move, diagnose. For system use volume, audio, media, brightness, input, wifi."""
+    """Choose by binding and goal: inspect, live, tabs, refresh, click, check, append, select, scroll.up/down, create, copy, move, diagnose. System: volume, audio, media, brightness, input, wifi."""
     from .apps import app_route
     try:
         if binding or goal:
@@ -52,6 +56,13 @@ def bcu_route(app: str = "all", goal: str = "", binding: str = "") -> dict:
         return app_route(app)
     except ValueError as exc:
         return denied(str(exc))
+
+
+@server.tool()
+def bcu_psd_inspect(file: str) -> dict:
+    """Read a saved PSD/PSB header in BCU_PSD_ROOT only. No pixels, document edits or app launch."""
+    from .psd import inspect_psd
+    return inspect_psd(file)
 
 
 @server.tool()
@@ -104,6 +115,16 @@ def bcu_vscode_snapshot() -> dict:
         return vscode_snapshot()
     except ValueError as exc:
         return denied(str(exc))
+
+
+@server.tool()
+def bcu_readiness(feature: str = "all") -> dict:
+    """Read hardware support separately from permissions: brightness, input, wifi, media. No action or secrets."""
+    from .readiness import readiness
+    report = readiness(feature)
+    for entry in report.get("features",{"one":report}).values():
+        entry["permitted_candidates"] = sorted(set(entry.get("candidate_actions",[])) & plans.enabled())
+    return report
 
 
 @server.tool()
@@ -168,14 +189,28 @@ def bcu_uia_tree(binding: str, limit: int = 60) -> dict:
 
 
 @server.tool()
-def bcu_explorer_status(binding: str) -> dict:
+def bcu_control_capabilities(binding: str, limit: int = 60) -> dict:
+    """Inspect native, Qt, WPF and Chromium UIA metadata. A pattern does not authorize a write."""
+    from .control import inspect_capabilities
+    from .desktop import _with_binding
+    return _with_binding(binding,lambda w: inspect_capabilities(w.hwnd,w.pid,limit))
+
+
+@server.tool()
+def bcu_explorer_tabs(binding: str, folder: str = "") -> dict:
+    """Return verified Shell tab identifiers and counts. Optional exact local folder filter. Do not guess a tab."""
+    return live.tabs(binding, folder)
+
+
+@server.tool()
+def bcu_explorer_status(binding: str, tab_id: int = 0) -> dict:
     """Inspect one existing Explorer folder's counts and state. No file names or paths."""
-    return live.status(binding)
+    return live.status(binding, tab_id)
 
 
 @server.tool()
 def bcu_window_preview(binding: str, action: str, params: dict[str, Any]) -> dict:
-    """Preview explorer.refresh {}, explorer.select {item}, scroll.up/down {child_hwnd,lines?}. One current plan per binding. No activation."""
+    """Authorized targets only. explorer.refresh/select {tab_id?,item for select}, scroll.up/down {child_hwnd,lines?}, text.append {child_hwnd,text}, list.select/control.select {child_hwnd,index}, control.check {child_hwnd,checked}, control.invoke {child_hwnd}. Opted-in widget.append/check/invoke/select/scroll require widget instead of child_hwnd. No secrets."""
     return window_plans.preview(binding, action, params)
 
 
@@ -188,8 +223,28 @@ def bcu_window_apply(plan: str) -> dict:
 @server.tool()
 def bcu_release(binding: str) -> dict:
     """Forget a bound window."""
-    from .desktop import release_window
-    return release_window(binding)
+    return window_plans.release(binding)
+
+
+@server.tool()
+def bcu_workbench_submit(kind: str, params: dict[str, Any]) -> dict:
+    """Queue vscode.diagnostics {language,source} or blender.inspect {file} in independent local lanes."""
+    from .workbench import workbench_submit
+    return workbench_submit(kind,params)
+
+
+@server.tool()
+def bcu_workbench_status(job_id: str = "") -> dict:
+    """List short-lived job states or get a single sanitized result."""
+    from .workbench import workbench_status
+    return workbench_status(job_id)
+
+
+@server.tool()
+def bcu_workbench_cancel(job_id: str) -> dict:
+    """Cancel an unstarted workbench job. Running tasks own their cleanup."""
+    from .workbench import workbench_cancel
+    return workbench_cancel(job_id)
 
 
 def main():

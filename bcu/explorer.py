@@ -52,11 +52,44 @@ _lock = threading.Lock()
 _key = secrets.token_hex(32)
 
 
+def _valid_window(hwnd, pid):
+    return (type(hwnd) is int and 0 < hwnd <= sys.maxsize
+            and type(pid) is int and 0 < pid <= 0xFFFFFFFF)
+
+
+def _folder_filter(value):
+    """Purely lexical comparison. Never stat, enumerate or navigate to this path."""
+    if not isinstance(value, str) or len(value) > 32767:
+        return False
+    if not value:
+        return True
+    path = PureWindowsPath(value)
+    return (path.is_absolute() and len(path.drive) == 2
+            and path.drive[0] in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            and all(_leaf(part) for part in path.parts[1:]))
+
+
+def explorer_tabs(hwnd: int, pid: int, *, folder: str = "") -> dict:
+    """List anonymous, cross-checked tab identifiers. Optionally match a known local path."""
+    if not _valid_window(hwnd, pid):
+        return _deny("INVALID_ARGUMENT")
+    if not _folder_filter(folder):
+        return _deny("EXPECTED_LOCAL_ABSOLUTE_FOLDER")
+    if sys.platform != "win32":
+        return _deny("WINDOWS_REQUIRED")
+    if not _lock.acquire(blocking=False):
+        return _deny("EXPLORER_BUSY")
+    try:
+        return _worker(dict(hwnd=hwnd, pid=pid, action="tabs", folder=folder, apply=False))
+    finally:
+        _lock.release()
+
+
 def explorer_action(hwnd: int, pid: int, action: str = "status", *, item: str = "",
-                    apply: bool = False, expected_state: str = "") -> dict:
+                    tab_id: int = 0, apply: bool = False, expected_state: str = "") -> dict:
     """Inspect, preview or consume a one-use refresh/select plan for a background folder."""
-    if (type(hwnd) is not int or not 0 < hwnd <= sys.maxsize or type(pid) is not int
-            or not 0 < pid <= 0xFFFFFFFF or type(apply) is not bool
+    if (not _valid_window(hwnd, pid) or type(apply) is not bool
+            or type(tab_id) is not int or not 0 <= tab_id <= sys.maxsize
             or action not in ("status", "refresh", "select")
             or not isinstance(expected_state, str) or (not apply and expected_state)
             or (action == "status" and apply)):
@@ -72,7 +105,7 @@ def explorer_action(hwnd: int, pid: int, action: str = "status", *, item: str = 
         for token, (_, _, deadline) in list(_plans.items()):
             if now >= deadline:
                 del _plans[token]
-        intent = (hwnd, pid, action, item)
+        intent = (hwnd, pid, tab_id, action, item)
         digest = ""
         if apply:
             plan = _plans.pop(expected_state, None)
@@ -81,7 +114,7 @@ def explorer_action(hwnd: int, pid: int, action: str = "status", *, item: str = 
             digest = plan[1]
         elif action != "status" and len(_plans) >= 32:
             return _deny("TOO_MANY_PENDING_PLANS")
-        args = dict(hwnd=hwnd, pid=pid, action=action, item=item,
+        args = dict(hwnd=hwnd, pid=pid, action=action, item=item, tab_id=tab_id,
                     apply=apply, digest=digest, key=_key)
         result = _worker(args)
         fingerprint = result.pop("_digest", "")
@@ -169,6 +202,44 @@ class _Guard:
         self.user.UnhookWinEvent(self.hook)
 
 
+@dataclass(frozen=True)
+class _Host:
+    hwnd: int
+    pid: int
+    started: str
+    minimized: bool
+    pairs: tuple[tuple[int, int], ...]
+
+    def target(self, tab_id):
+        if not tab_id:
+            if len(self.pairs) != 1:
+                raise _Refused("AMBIGUOUS_OR_UNSUPPORTED_TABS")
+            tab_id = self.pairs[0][0]
+        view = dict(self.pairs).get(tab_id)
+        if not view:
+            raise _Refused("TAB_NOT_FOUND")
+        # Bind the whole topology as well as this tab. Opening or replacing any
+        # view invalidates a pending plan, while reordering tabs does not.
+        return (self.hwnd, self.pid, self.started, tab_id, view, self.minimized, self.pairs)
+
+
+def _pair_children(hwnd, tabs, views, is_child):
+    # Some classic Shell windows expose a single direct view without a tab host.
+    if not tabs and len(views) == 1:
+        tabs = [hwnd]
+    if not (0 < len(tabs) == len(views) <= 64):
+        raise _Refused("AMBIGUOUS_OR_UNSUPPORTED_TABS")
+    pairs = []
+    for tab in tabs:
+        owned = [view for view in views if is_child(tab, view)]
+        if len(owned) != 1:
+            raise _Refused("AMBIGUOUS_OR_UNSUPPORTED_TABS")
+        pairs.append((tab, owned[0]))
+    if len(dict(pairs)) != len(tabs) or len({view for _, view in pairs}) != len(views):
+        raise _Refused("AMBIGUOUS_OR_UNSUPPORTED_TABS")
+    return tuple(sorted(pairs))
+
+
 def _native(hwnd, pid):
     if (gui.GetClassName(hwnd) != "CabinetWClass" or not gui.IsWindowVisible(hwnd)
             or gui.GetAncestor(hwnd, win32con.GA_ROOT) != hwnd or not gui.IsWindowEnabled(hwnd)
@@ -200,25 +271,42 @@ def _native(hwnd, pid):
         return True
 
     gui.EnumChildWindows(hwnd, visit, None)
-    if (len(tabs) != 1 or len(views) != 1 or not gui.IsChild(tabs[0], views[0])
-            or any(win32process.GetWindowThreadProcessId(w)[1] != pid for w in tabs + views)):
+    if any(win32process.GetWindowThreadProcessId(w)[1] != pid for w in tabs + views):
         raise _Refused("AMBIGUOUS_OR_UNSUPPORTED_TABS")
-    return (hwnd, pid, start, tabs[0], views[0], bool(gui.IsIconic(hwnd)))
+    return _Host(hwnd, pid, start, bool(gui.IsIconic(hwnd)),
+                 _pair_children(hwnd, tabs, views, gui.IsChild))
 
 
-def _single_browser(app, hwnd):
+def _browser_view(entry):
+    provider = entry._oleobj_.QueryInterface(pythoncom.IID_IServiceProvider)
+    browser = provider.QueryService(shell.SID_STopLevelBrowser, shell.IID_IShellBrowser)
+    view = browser.QueryActiveShellView()
+    return browser.GetWindow(), view.GetWindow(), view
+
+
+def _views(app, host):
+    """Cross-check COM tab/view pairs with native ancestry, never window visibility."""
     windows = app.Windows()
     count = windows.Count
     if not 0 < count <= 256:
         raise _Refused("SHELL_WINDOW_COUNT_UNSUPPORTED")
-    matches = []
+    expected = dict(host.pairs)
+    matches = {}
     for index in range(count):
         entry = windows.Item(index)
-        if entry is not None and (int(entry.HWND) & 0xFFFFFFFF) == hwnd:
-            matches.append(entry)
-    if len(matches) != 1 or windows.Count != count:
+        if entry is None:
+            continue
+        parent = int(entry.HWND) & 0xFFFFFFFF
+        if parent != host.hwnd and parent not in expected:
+            continue
+        tab_id, view_id, view = _browser_view(entry)
+        if (parent not in (host.hwnd, tab_id) or expected.get(tab_id) != view_id
+                or tab_id in matches):
+            raise _Refused("VIEW_HANDLE_MISMATCH")
+        matches[tab_id] = view
+    if matches.keys() != expected.keys() or windows.Count != count:
         raise _Refused("AMBIGUOUS_OR_UNAVAILABLE_VIEW")
-    return matches[0]
+    return matches
 
 
 @dataclass
@@ -238,24 +326,53 @@ class _State:
 
     def public(self):
         return dict(hwnd=self.identity[0], pid=self.identity[1], minimized=self.identity[5],
-                    item_count=self.count, selected_count=self.selected)
+                    tab_id=self.identity[3], item_count=self.count, selected_count=self.selected)
 
 
-def _read(app, hwnd, pid, item):
-    native = _native(hwnd, pid)
-    browser = _single_browser(app, hwnd)
-    provider = browser._oleobj_.QueryInterface(pythoncom.IID_IServiceProvider)
-    shell_browser = provider.QueryService(shell.SID_STopLevelBrowser, shell.IID_IShellBrowser)
-    view = shell_browser.QueryActiveShellView()
-    if shell_browser.GetWindow() != native[3] or view.GetWindow() != native[4]:
+def _from_view(native, view, item="", folder=""):
+    # Get the automation document from this exact view. A browser-level
+    # Document property may describe a different tab after navigation.
+    if view.GetWindow() != native[4]:
         raise _Refused("VIEW_HANDLE_MISMATCH")
-    state = _view_state(native, view, browser.Document, item)
-    if _native(hwnd, pid) != native:
+    document = Dispatch(view.GetItemObject(shellcon.SVGIO_BACKGROUND, pythoncom.IID_IDispatch))
+    state = _view_state(native, view, document, item, folder)
+    if view.GetWindow() != native[4]:
         raise _Refused("VIEW_CHANGED")
     return state
 
 
-def _view_state(native, view, document, item):
+def _read(app, hwnd, pid, item, tab_id=0):
+    host = _native(hwnd, pid)
+    native = host.target(tab_id)
+    view = _views(app, host)[native[3]]
+    state = _from_view(native, view, item)
+    if _native(hwnd, pid) != host:
+        raise _Refused("VIEW_CHANGED")
+    return state
+
+
+def _catalog(app, host, folder):
+    views = _views(app, host)
+    tabs = []
+    for tab_id, _ in host.pairs:
+        try:
+            state = _from_view(host.target(tab_id), views[tab_id], folder=folder)
+        except _Refused as exc:
+            if str(exc) not in ("LOCAL_FOLDER_REQUIRED", "LOCAL_FIXED_DRIVE_REQUIRED"):
+                raise
+            if not folder:
+                tabs.append({"tab_id": tab_id, "supported": False, "error": str(exc)})
+            continue
+        if state is not None:
+            tabs.append({"tab_id": tab_id, "supported": True, "item_count": state.count,
+                         "selected_count": state.selected})
+    if _native(host.hwnd, host.pid) != host:
+        raise _Refused("VIEW_CHANGED")
+    return {"ok": True, "hwnd": host.hwnd, "pid": host.pid, "minimized": host.minimized,
+            "tab_count": len(host.pairs), "matched_count": len(tabs), "tabs": tabs}
+
+
+def _view_state(native, view, document, item, folder_filter=""):
     listing = view.QueryInterface(shell.IID_IFolderView)
     folder = document.Folder
     current = folder.Self
@@ -266,6 +383,8 @@ def _view_state(native, view, document, item):
     if (not path.is_absolute() or len(path.drive) != 2
             or ct.WinDLL("kernel32").GetDriveTypeW(path.anchor) != 3):
         raise _Refused("LOCAL_FIXED_DRIVE_REQUIRED")
+    if folder_filter and path != PureWindowsPath(folder_filter):
+        return None
     state = _State(
         (*native, shell.PIDLAsString(directory).hex()),
         listing.ItemCount(shellcon.SVGIO_ALLVIEW),
@@ -356,13 +475,21 @@ def _main(args):
     try:
         hwnd, pid = args["hwnd"], args["pid"]
         guard = _Guard(hwnd)
-        _native(hwnd, pid)
+        host = _native(hwnd, pid)
+        if args["action"] != "tabs":
+            host.target(args["tab_id"])
         # CLSID_Shell in-process only. Never request a new Explorer window.
         app = Dispatch(pythoncom.CoCreateInstance(
             "{13709620-C279-11CE-A49E-444553540000}", None,
             pythoncom.CLSCTX_INPROC_SERVER, pythoncom.IID_IDispatch,
         ))
-        result = _execute(args, lambda: _read(app, hwnd, pid, args["item"]), guard)
+        if args["action"] == "tabs":
+            result = _catalog(app, host, args["folder"])
+            guard.check()
+        else:
+            result = _execute(args, lambda: _read(
+                app, hwnd, pid, args["item"], args["tab_id"]
+            ), guard)
         return {**result, "foreground_changes_seen": guard.changes}
     except _Refused as exc:
         if guard is not None:

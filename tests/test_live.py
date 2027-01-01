@@ -34,6 +34,24 @@ class PlansTest(unittest.TestCase):
             self.assertFalse(self.p.preview("key", action, params)["ok"])
         self.assertFalse(self.calls)
 
+    def test_disabled_text_never_reads_control(self):
+        result=self.p.preview("key","text.append",{"child_hwnd":2,"text":"中文"})
+        self.assertEqual(result["error"],"ACTION_DISABLED")
+        self.assertFalse(self.calls)
+
+    def test_rule_template_never_produces_a_plan(self):
+        with patch.dict(os.environ,BCU_WINDOW_ACTIONS="control.invoke"), patch.object(
+                live,"_dispatch",return_value={"ok": True, "authorized":False, "guard":None}):
+            r=self.p.preview("key","control.invoke",{"child_hwnd":15})
+            self.assertNotIn("plan",r)
+            self.assertFalse(r["enabled"])
+
+    def test_explorer_tab_is_bound_to_preview(self):
+        key=self.p.preview("key","explorer.refresh",{"tab_id":202})["plan"]
+        self.assertTrue(self.p.apply(key)["ok"])
+        self.assertEqual(self.calls[-1][2]["tab_id"],202)
+        self.assertFalse(self.p.preview("key","explorer.refresh",{"tab_id":False})["ok"])
+
     def test_disabled(self):
         os.environ["BCU_WINDOW_ACTIONS"] = "*"
         response = self.p.preview("key", "explorer.refresh", {})

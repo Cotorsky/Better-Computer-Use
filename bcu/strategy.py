@@ -1,6 +1,6 @@
 """Choose a constrained path from the actual bound process and a requested task."""
 from .apps import app_route
-from . import desktop, live
+from . import desktop, live, widgets, scroll
 from .policy import denied
 import os
 
@@ -20,18 +20,42 @@ def _window(w, app, goal):
     try:
         kind = app_route(w.executable)["app"]
     except ValueError:
-        kind = "win32"
+        kind = "qt" if w.class_name.startswith("Qt") else "win32"
+    chromium = w.class_name.startswith("Chrome_WidgetWin_")
     if kind == "explorer" and not live._folder(w):
         return _stop("NOT_A_FOLDER_WINDOW")
     if app != "all" and app_route(app)["app"] != kind:
         return _stop("BOUND_APP_MISMATCH")
     base = _pick(kind, goal)
-    if goal in ("refresh", "select"):
-        if kind != "explorer":
-            return _stop("UNSUPPORTED_WINDOW_GOAL")
+    if goal in ("refresh", "select", "tabs") and kind == "explorer":
+        if goal == "tabs":
+            return {**base, "next":"bcu_explorer_tabs"}
         action = "explorer." + goal
         return {**base, "next": "bcu_explorer_status", "preview": "bcu_window_preview",
-                "action": action, "enabled": action in live.enabled()}
+                "multi_tab": "bcu_explorer_tabs", "action": action, "enabled": action in live.enabled()}
+    if goal in ("append","check","click","select","scroll.up","scroll.down"):
+        if kind in ("browser","eagle","after_effects","photoshop"):
+            return _handoff(kind,goal)
+        if kind in ("qt","electron") or (kind=="win32" and chromium):
+            if not os.getenv("BCU_WIDGET_RULES"):
+                return {**_stop("OPT_IN_PROVIDER_REQUIRED"),"inspect":"bcu_control_capabilities"}
+            action = "widget."+{"click":"invoke","scroll.up":"scroll","scroll.down":"scroll"}.get(goal,goal)
+            return {**base,"next":"bcu_window_preview","action":action,
+                    "enabled":action in live.enabled(),"requires_explicit_widget":True}
+        if kind != "win32":
+            return _stop("USE_APP_SPECIFIC_INTERFACE")
+    if goal in ("append","select","check","click"):
+        by_class={"append":{k:"text.append" for k in scroll._EDIT_CLASSES},
+                  "select":{"ListBox":"list.select","ComboBox":"control.select"},
+                  "check":{"Button":"control.check"},"click":{"Button":"control.invoke"}}[goal]
+        data=desktop._children(w,200)
+        candidates=[{"child_hwnd":c["hwnd"],"action":by_class[c["class_name"]]}
+                    for c in data.get("controls",[]) if c["visible"] and c["enabled"]
+                    and c["class_name"] in by_class]
+        if not candidates:
+            return {**_stop("NO_NATIVE_CANDIDATE"),"inspect":"bcu_control_capabilities"}
+        return {**base,"next":"bcu_control_capabilities","candidates":candidates,
+                "requires_preview":True,"requires_explicit_target":True,"truncated":data["truncated"]}
     if goal in ("scroll.up", "scroll.down"):
         if kind in ("browser", "after_effects", "photoshop", "eagle"):
             return _handoff(kind, goal)
@@ -41,7 +65,7 @@ def _window(w, app, goal):
         if not data.get("ok"):
             return _stop(data.get("error", "INSPECTION_FAILED"))
         ids = [c["hwnd"] for c in data["controls"] if c["visible"] and c["enabled"]
-               and c["class_name"] in ("Edit", "ListBox")]
+               and c["class_name"] in scroll._USER_CLASSES]
         if not ids:
             return _stop("NO_NATIVE_SCROLL_CANDIDATE")
         return {**base, "next": "bcu_inspect_controls" if len(ids) != 1 or data["truncated"]
@@ -50,6 +74,8 @@ def _window(w, app, goal):
     if goal in ("", "inspect", "live"):
         if kind == "explorer":
             return {**base, "next": "bcu_explorer_status"}
+        if kind in ("qt","electron") or chromium and kind=="win32":
+            return {**base,"next":"bcu_control_capabilities","opt_in_provider_required":True}
         if kind == "win32":
             return {**base, "next": "bcu_inspect_controls", "metadata_fallback": "bcu_uia_tree"}
         return _unbound(kind, "live")
@@ -64,6 +90,9 @@ def _handoff(kind, goal):
 
 def _unbound(kind, goal):
     base = _pick(kind, goal)
+    if kind=="photoshop" and goal=="file":
+        return ({**base, "next":"bcu_psd_inspect"} if os.getenv("BCU_PSD_ROOT")
+                else _stop("ADAPTER_DISABLED"))
     if kind in ("browser", "after_effects", "photoshop", "eagle") and goal in ("live", "inspect"):
         return _handoff(kind, goal)
     if kind == "blender" and goal == "live":
@@ -83,8 +112,8 @@ def _unbound(kind, goal):
         if missing:
             return {**_stop("ADAPTER_DISABLED"), "missing": missing}
         return {**base, "next": tool}
-    if (kind == "explorer" and goal in ("live", "inspect", "refresh", "select")) or (
-            kind == "win32" and goal in ("live", "inspect", "scroll.up", "scroll.down")):
+    if (kind == "explorer" and goal in ("live", "inspect", "refresh", "select","tabs")) or (
+            kind in ("win32","qt","electron") and goal in ("live", "inspect", "scroll.up", "scroll.down","click","check","select","append")):
         return {**base, "next": "bcu_list_windows", "then": "bcu_bind"}
     return _stop("NO_SUPPORTED_PATH")
 

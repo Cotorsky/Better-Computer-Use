@@ -4,6 +4,7 @@ import datetime as dt
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import sys
@@ -16,6 +17,8 @@ BEGIN = "# BEGIN Better Computer Use (managed)"
 END = "# END Better Computer Use (managed)"
 AUDIO = "volume.set,volume.mute,audio.set,audio.mute,media.play,media.pause,media.toggle,media.previous,media.next"
 WINDOWS = "explorer.refresh,explorer.select,scroll.up,scroll.down"
+CONTROLS = ("text.append,list.select,control.check,control.select,control.invoke,"
+            "widget.append,widget.check,widget.invoke,widget.select,widget.scroll")
 
 
 def config_text(python, workspace, audio=False, capture=False, blender="", windows=False, vscode=""):
@@ -94,6 +97,47 @@ def upgrade(raw, windows, vscode):
     return out
 
 
+def extend(raw, directory=None, manual=None, psd=False):
+    """Limit changes to explicit BCU keys. Never add permission to system or screen tools."""
+    before = tomllib.loads(raw.decode("utf-8-sig"))
+    managed = before["mcp_servers"]["bcu"]
+    env = managed["env"]
+    if (raw.count(BEGIN.encode()) != 1 or raw.count(END.encode()) != 1
+            or Path(managed["command"]) != Path(sys.executable)):
+        raise ValueError("Not a managed registration for this Python")
+    start = raw.index(BEGIN.encode())
+    end = raw.index(END.encode(), start)
+    text = raw[start:end].decode("utf8")
+    additions = {}
+    if directory:
+        current = env.get("BCU_WINDOW_ACTIONS", "")
+        additions["BCU_WINDOW_ACTIONS"] = ",".join(dict.fromkeys(
+            a for a in (current+","+CONTROLS).split(",") if a))
+        additions["BCU_CONTROL_RULES"] = str(directory/"control.json")
+        additions["BCU_WIDGET_RULES"] = str(directory/"widgets.json")
+    if psd:
+        additions["BCU_PSD_ROOT"] = str(ROOT / "workspace" / "Photoshop")
+    if manual:
+        additions.update(BCU_VSCODE_SNAPSHOT=str(manual),BCU_VSCODE_MANUAL_ONLY="1")
+    for k,v in additions.items():
+        if env.get(k)==v:
+            continue
+        updated = k+" = "+json.dumps(v,ensure_ascii=False)
+        if k in env:
+            if k!="BCU_WINDOW_ACTIONS" and env[k]:
+                raise ValueError("Preserve prior user setting: "+k)
+            text,n=re.subn("(?m)^"+k+r"[ \t]*=[^\r\n]*$",lambda _:updated,text)
+            if n!=1:
+                raise ValueError("Unexpected key layout")
+        else:
+            text+=updated+"\n"
+        env[k]=v
+    out=raw[:start]+text.encode("utf8")+raw[end:]
+    if tomllib.loads(out.decode("utf-8-sig"))!=before:
+        raise ValueError("Other settings changed")
+    return out
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--apply", action="store_true")
@@ -104,9 +148,14 @@ def main():
     p.add_argument("--vscode", default="")
     p.add_argument("--windows", action="store_true")
     p.add_argument("--upgrade", action="store_true")
+    p.add_argument("--controls", action="store_true")
+    p.add_argument("--manual-status", action="store_true")
+    p.add_argument("--psd", action="store_true")
     args = p.parse_args()
     if args.upgrade and (args.remove or args.audio or args.capture or args.blender):
         sys.exit("Upgrade preserves existing permissions and paths")
+    if args.remove and (args.controls or args.manual_status or args.psd):
+        sys.exit("Remove and extend are mutually exclusive")
     if args.vscode and (Path(args.vscode).name.lower() != "code.exe" or
                         not Path(args.vscode).is_absolute() or not Path(args.vscode).is_file()):
         sys.exit("Use a trusted absolute Microsoft VS Code executable path")
@@ -126,6 +175,13 @@ def main():
             WINDOWS if args.windows else "unchanged")
     else:
         updated = change(raw, block, args.remove)
+    if args.controls or args.manual_status or args.psd:
+        directory = home / "bcu-rules" if args.controls else None
+        manual=(Path(os.environ["APPDATA"]) / "Code/User/globalStorage" /
+                "better-computer-use.better-computer-use-status/status.json") if args.manual_status else None
+        updated = extend(updated, directory, manual, args.psd)
+        print("New control actions", CONTROLS if directory else "unchanged")
+        print("Manual status file", manual if manual else "unchanged")
     if not args.remove:
         from bcu import server
         if not callable(server.bcu_excel_create) or sys.prefix == sys.base_prefix:
@@ -144,8 +200,16 @@ def main():
         sys.exit("Config changed during backup")
     print("Backup", backup)
     if not args.remove:
-        for name in ("Excel", "ComfyUI", "Blender"):
+        for name in ("Excel", "ComfyUI", "Blender", "Photoshop"):
             (workspace / name).mkdir(parents=True, exist_ok=True)
+    if args.controls:
+        directory.mkdir(parents=True, exist_ok=True)
+        for name,content in [("control.json",{"version":1,"rules":[]}),("widgets.json",{"apps":[]})]:
+            target=directory/name
+            if target.exists():
+                continue
+            with target.open("x",encoding="utf8") as f:
+                json.dump(content,f)
     fd, candidate = tempfile.mkstemp(dir=home, prefix="bcu-", suffix=".tmp")
     moved = archived = False
     try:

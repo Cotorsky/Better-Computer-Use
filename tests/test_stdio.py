@@ -19,7 +19,9 @@ async def check(folder):
         async with ClientSession(reader, writer) as client:
             await client.initialize()
             names = {t.name for t in (await client.list_tools()).tools}
-            assert {"bcu_snapshot", "bcu_system_preview", "bcu_route"} <= names
+            assert {"bcu_snapshot", "bcu_system_preview", "bcu_route", "bcu_workbench_submit",
+                    "bcu_workbench_status","bcu_workbench_cancel","bcu_readiness","bcu_psd_inspect",
+                    "bcu_control_capabilities","bcu_explorer_tabs"} <= names
 
             async def call(name, **kwargs):
                 out = await client.call_tool("bcu_" + name, kwargs)
@@ -35,8 +37,17 @@ async def check(folder):
             assert preview["ok"] and "plan" not in preview
             assert (await call("system_read", action="capabilities"))["ok"]
             assert (await call("route", app="browser"))["mode"] == "host_handoff"
-            assert len((await call("route", app="all"))["routes"]) == 10
+            assert len((await call("route", app="all"))["routes"]) == 12
             assert not (await call("window_apply", plan="invalid"))["ok"]
+            assert not (await call("window_preview", binding="expired",action="text.append",
+                                   params={"child_hwnd":101,"text":"合成样本"}))["ok"]
+            assert not (await call("control_capabilities",binding="expired"))["ok"]
+            assert not (await call("explorer_tabs",binding="expired"))["ok"]
+            assert not (await call("psd_inspect",file="../x.psd"))["ok"]
+            assert not (await call("readiness",feature="invalid"))["ok"]
+            assert not (await call("workbench_submit",kind="shell",params={}))["ok"]
+            assert (await call("workbench_status"))["jobs"] == []
+            assert not (await call("workbench_cancel",job_id="none"))["ok"]
             assert not (await call("window_preview", binding="expired", action="explorer.refresh", params={}))["ok"]
             assert not (await call("explorer_status", binding="expired"))["ok"]
             assert (await call("excel_create", rows=[["001", 5]]))["exported"] is False

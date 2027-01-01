@@ -2,6 +2,14 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+Add-Type -AssemblyName UIAutomationClientsideProviders
+$providers = [UIAutomationClientsideProviders.UIAutomationClientSideProviders]::ClientSideProviderDescriptionTable
+try {
+    [Windows.Automation.ClientSettings]::RegisterClientSideProviders($providers)
+} catch {
+    if ($_.Exception.InnerException -isnot [NullReferenceException]) { throw }
+    [Windows.Automation.ClientSettings]::RegisterClientSideProviders($providers)
+}
 $request = [Console]::In.ReadToEnd() | ConvertFrom-Json
 $root = [Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$request[0])
 $owner = [int]$request[1]

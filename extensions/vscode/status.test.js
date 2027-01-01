@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { snapshot, session } = require("./status");
+const { snapshot } = require("./status");
 
 function fakeApi() {
   return {
@@ -91,34 +91,8 @@ test("workspace counts include only local folder files and never expose diagnost
   assert.doesNotMatch(JSON.stringify(state), /secret/);
 });
 
-test("sharing starts off, manual mode has no timer and closing stops live updates", () => {
-  const clock = fakeClock();
-  const modes = [];
-  const active = session(mode => modes.push(mode), assert.fail, clock);
-  assert.deepEqual(modes, []);
-  active.start("manual");
-  assert.equal(clock.next, undefined);
-  active.start("live");
-  clock.next();
-  active.start("live");
-  active.dispose();
-  assert.equal(clock.next, undefined);
-  assert.deepEqual(modes, ["manual", "live", "live", "live", "stopped"]);
-});
-
-test("changing to manual or an I/O failure stops the timer", () => {
-  const clock = fakeClock();
-  let failed = false;
-  let reject = false;
-  const active = session(() => {
-    if (reject) throw new Error("disk full");
-  }, () => { failed = true; }, clock);
-  active.start("live");
-  active.start("manual");
-  assert.equal(clock.next, undefined);
-  active.start("live");
-  reject = true;
-  clock.next();
-  assert.equal(clock.next, undefined);
-  assert.equal(failed, true);
+test("only manual publication and stop are exposed", () => {
+  const ids = require("./package.json").contributes.commands.map(c => c.command);
+  assert.deepEqual(ids, ["bcu.publishSnapshot", "bcu.stop"]);
+  assert.deepEqual(snapshot(fakeApi(), "stopped", 123), { schema: "bcu.vscode.2", mode: "stopped", updated_ms: 123 });
 });

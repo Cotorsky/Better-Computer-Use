@@ -1,4 +1,4 @@
-# 0.3.0.dev1 应用与系统操作清单
+# 0.4.0.dev1 应用与系统操作清单
 
 表中“已验证”说明验证用的对象和方法。安装环境使用 bcu_capabilities 查询实际权限和已配置路径，使用 bcu_route 获取调用建议。路由存在不代表连接器已经安装，也不会自动执行下一步。
 
@@ -6,16 +6,17 @@
 
 | 目标 | 能做的操作 | 验证和限制 |
 | --- | --- | --- |
-| Windows 文件资源管理器 | 绑定已打开的单标签本地文件夹，读项目数、选中数、最小化状态，刷新，按精确文件名选中 | 真实最小化窗口读取和选中保护已验证。保留已有选择，不对有选择的窗口刷新，不通过选中操作打开文件 |
-| 标准 Win32 控件 | 子窗口枚举，UIA 结构，标准单列 ListBox、多行 Edit 垂直滚动 1–10 行 | 先打开测试窗口再启动 MCP，完成 0→4→0 回读。禁止密码框、任意点击、通用拖拽和组合键 |
+| Windows 文件资源管理器 | 按窗口和 tab_id 绑定已打开的本地文件夹，读项目数、选中数、最小化状态，刷新，按精确文件名选中 | 真实最小化窗口读取和选中保护已验证。保留已有选择，不对有选择的窗口刷新，不通过选中操作打开文件 |
+| 标准 Win32 控件 | 子窗口枚举，UIA 结构，Edit/RichEdit 末尾追加中文、ListBox 单选、多行文本和列表滚动、规则限定的复选框/下拉框/刷新按钮 | 先打开测试窗口再启动 MCP，完成 0→4→0 回读。禁止密码框、任意点击、通用拖拽和组合键 |
 | After Effects | 通过已有 AfterEffectsMCP 查询当前工程、合成与图层，按授权使用专用编辑工具 | 已在真实最小化应用取得工程响应。没有修改用户工程 |
 | Eagle | 通过已有 Eagle MCP 查询版本、素材或文件夹详情 | 真实应用版本查询成功。没有改动素材 |
-| Photoshop | 通过 Photoshop MCP 查询文档、图层并调用连接器支持的操作 | 仅核对工具和路由，没有在真实文档回放 |
-| Edge / Chrome | 复用宿主扩展，按标签页 ID 与 DOM 读取或操作网页 | 未在本轮操作用户标签页，权限和后台行为取决于连接器及网站 |
+| Photoshop | 通过 Photoshop MCP 查询文档、图层并调用连接器支持的操作 | 支持离线 PSD/PSB 文件头及主图层块计数检查。未启动日常 Photoshop |
+| Edge / Chrome | 复用宿主扩展，按标签页 ID 与 DOM 读取或操作网页 | Edge 已核对连接和标签枚举。Chrome 本轮未连接，未操作真实网页 |
 | VS Code | 隔离桌面诊断 JSON、TypeScript、JavaScript。配套扩展可发布已打开编辑器的统计摘要 | 已用隔离宿主通过正确与错误样本。未配置状态发布时不能读取日常编辑器摘要，独立诊断不读未保存文档 |
 | Excel | 在独立隐藏实例新建纯值 .xlsx，重开并逐值回读 | 真实样本验证。不会改已有工作簿，不接收公式 |
 | Blender | 读取已保存工程摘要，修改静态对象局部坐标并另存 | 真实 Blender 工程副本验证。未保存工程需要现有宿主接口 |
 | ComfyUI | 预览配置、节点参数和位置的 JSON 改动，另存校验过的副本 | 样本文件验证。不自动加载或排队生成 |
+| Qt / Electron | 接入式中文追加、复选框、按钮、选择、滚动 | 可控的真实框架样本验证，不适用于未接入的第三方软件 |
 
 ## 已开窗口的操作协议
 
@@ -31,6 +32,14 @@
 | select | explorer.select | {"item":"sample.txt"} |
 | scroll.down | scroll.down | {"child_hwnd":12345,"lines":3} |
 | scroll.up | scroll.up | {"child_hwnd":12345,"lines":1} |
+| append | text.append | {"child_hwnd":12345,"text":"追加说明"} |
+| select | list.select | {"child_hwnd":12345,"index":2} |
+| check | control.check | {"child_hwnd":12345,"checked":true} |
+| select | control.select | {"child_hwnd":12345,"index":1} |
+| click | control.invoke | {"child_hwnd":12345} |
+| append/check/click/select/scroll | widget.append、widget.check、widget.invoke、widget.select、widget.scroll | 用 widget 指定本地登记的控件名，其他参数见应用侧协议 |
+
+文件夹多标签操作先用 bcu_explorer_tabs 查询，再将 tab_id 传给状态与预演。按钮只能调用人工核准且具有结果控件的刷新动作。规则为空时，动作白名单不能单独授权按钮。详见[原生规则](control.md)、[应用侧协议](widgets.md)、[后台工作台](workbench.md)及[设备支持检查](readiness.md)。
 
 示例句柄不能直接用于实际任务。选中仅适用于当前目录中精确匹配的普通项目，不保证滚动到屏幕内。文件夹刷新使用已有视图，检查同一窗口、文件夹、选中数、最小化状态，不保证操作系统已经完成所有异步绘制。
 

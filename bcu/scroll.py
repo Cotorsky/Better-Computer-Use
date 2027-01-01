@@ -1,4 +1,4 @@
-"""Bounded background scrolling for two standard Win32 child classes.
+"""Bounded background scrolling for standard Win32 child controls.
 
 The host resolves a live binding and keeps the preview guard server-side. The
 worker never accepts arbitrary message IDs and never fetches control contents.
@@ -17,7 +17,9 @@ import threading
 import time
 
 
-_USER_CLASSES = {"Edit", "ListBox"}
+_RICH_EDIT = {"RichEdit20W", "RICHEDIT50W"}
+_EDIT_CLASSES = {"Edit", *_RICH_EDIT}
+_USER_CLASSES = {"ListBox", *_EDIT_CLASSES}
 _SHELL = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "#32769"}
 _LOCK = threading.Lock()
 
@@ -60,12 +62,12 @@ def _validate(hwnd, pid, child_hwnd, action, lines, apply, expected):
         raise _Stop("SCROLL_PREVIEW_REQUIRED")
 
 
-def _validate_class(name, real, style):
+def _validate_class(name, real, style, *, multiline=True):
     if name not in _USER_CLASSES or real != name:
         raise _Stop("UNSUPPORTED_CONTROL")
     if not style & 0x40000000:  # WS_CHILD
         raise _Stop("CONTROL_MISMATCH")
-    if name == "Edit" and (not style & 0x4 or style & 0x20):  # ES_MULTILINE, ES_PASSWORD
+    if name in _EDIT_CLASSES and ((multiline and not style & 0x4) or style & 0x20):
         raise _Stop("UNSUPPORTED_EDIT")
     # LBS_OWNERDRAWFIXED, LBS_OWNERDRAWVARIABLE, LBS_MULTICOLUMN, LBS_NODATA
     if name == "ListBox" and style & (0x10 | 0x20 | 0x200 | 0x2000):
@@ -81,6 +83,8 @@ def _bind(lib, name, result, *types):
 
 class _Desktop:
     """One disposable worker thread. No GUI thread attachment or activation."""
+
+    validate_control = staticmethod(_validate_class)
 
     def __init__(self):
         self.user = u = ct.WinDLL("user32", use_last_error=True)
@@ -103,6 +107,10 @@ class _Desktop:
                            wt.LPARAM, _U, _U, _P)
         self._peek = _bind(u, "PeekMessageW", _I, _P, _P, _U, _U, _U)
         self.foreground_changes = self.focus_changes = 0
+        self.list_item_focus_events = 0
+        self.source_accessibility_events = 0
+        self.foreground_events = {"same":0,"other":0,"target":0,"unavailable":0}
+        self.expected_list_item = None
         self.write_attempted = False
 
     def owner(self, hwnd):
@@ -135,7 +143,7 @@ class _Desktop:
                 real = ct.create_unicode_buffer(256)
                 if not self._real(node, real, len(real)):
                     raise _Stop("CONTROL_MISMATCH")
-                _validate_class(name.value, real.value, style)
+                self.validate_control(name.value, real.value, style)
             chain.append([node, tid, name.value, self._id(node), style])
             node = self._parent(node)
         else:
@@ -152,6 +160,29 @@ class _Desktop:
             raise _Stop("FOCUS_MONITOR_UNAVAILABLE")
         return info.active, info.focus
 
+    def _event(self, event, hwnd, object_id, child_id):
+        if event == _FOREGROUND:
+            self.foreground_changes += 1
+        if event == _FOCUS:
+            # A regular ListBox emits an accessibility event for its one-based
+            # item even when neither thread's actual Win32 focus window changes.
+            # Classify only the expected OBJID_CLIENT notification separately.
+            # The keyboard focus snapshots are always checked independently.
+            if object_id == -4 and child_id > 0 and self.expected_list_item == (hwnd, child_id):
+                self.list_item_focus_events += 1
+            else:
+                self.focus_changes += 1
+
+    def _source_event(self, hwnd, object_id, child_id, start, original):
+        # Virtual descendants of the user's *own* foreground control may send
+        # accessibility events without changing keyboard focus. Require both the
+        # original foreground window and the same Win32 focus at delivery.
+        if (object_id == -4 and child_id != 0 and hwnd in (start, original[1])
+                and self.foreground() == start and self._focus_state(0) == original):
+            self.source_accessibility_events += 1
+        else:
+            self.focus_changes += 1
+
     @contextmanager
     def watch(self, pid, child):
         callback = ct.WINFUNCTYPE(None, _P, _U, _P, _I, _I, _U, _U)
@@ -160,9 +191,18 @@ class _Desktop:
 
         @callback
         def changed(hook, event, hwnd, object_id, child_id, thread, timestamp):
-            if event == _FOREGROUND:
-                self.foreground_changes += 1
-            if event == _FOCUS:
+            try:
+                if event == _FOREGROUND:
+                    kind = ("same" if hwnd==start else "unavailable" if not hwnd
+                            else "target" if self.owner(hwnd)[1] == pid else "other")
+                    self.foreground_events[kind] += 1
+                    if kind=="same" and self.foreground()==start:
+                        return
+                if event == _FOCUS and len(hooks)>1 and hook == hooks[1]:
+                    self._source_event(hwnd, object_id, child_id, start, user_focus)
+                else:
+                    self._event(event, hwnd, object_id, child_id)
+            except Exception:
                 self.focus_changes += 1
 
         hooks = []
@@ -224,7 +264,7 @@ class _Desktop:
         return ct.c_ssize_t(result.value).value
 
     def position(self, child, name):
-        if name == "Edit":
+        if name in _EDIT_CLASSES:
             if self._number(child, _EM_PASSWORD):
                 raise _Stop("UNSUPPORTED_EDIT")
             count, top = self._number(child, _EM_COUNT), self._number(child, _EM_TOP)
@@ -234,10 +274,17 @@ class _Desktop:
             raise _Stop("UNSUPPORTED_CONTROL")
         if not 0 <= top < count <= 0x7fffffff:
             raise _Stop("NO_SCROLLABLE_CONTENT")
-        # Only trust scrollbars that report indices consistent with the control.
+        # Plain controls expose item indices. Rich Edit reports pixel positions
+        # even when two lines have different heights, so never divide by a font size.
         info = _ScrollInfo(ct.sizeof(_ScrollInfo), 7)  # SIF_RANGE | SIF_PAGE | SIF_POS
-        if (not self._scroll(child, 1, ct.byref(info)) or info.minimum != 0
-                or info.maximum + 1 != count or info.position != top or not info.page):
+        if (not self._scroll(child, 1, ct.byref(info)) or info.minimum != 0 or not info.page
+                or not 0 <= info.position <= max(0, info.maximum + 1 - info.page)):
+            raise _Stop("SCROLL_RANGE_UNAVAILABLE")
+        if name in _RICH_EDIT:
+            self.pixel_range = [info.maximum, info.page, info.position]
+            self.at_bottom = info.position == max(0, info.maximum + 1 - info.page)
+            return top, count, count - 1
+        if info.maximum + 1 != count or info.position != top:
             raise _Stop("SCROLL_RANGE_UNAVAILABLE")
         maximum = max(0, count - info.page)
         if top > maximum:
@@ -287,6 +334,10 @@ def _execute(desktop, hwnd, pid, child, action, lines, apply, expected):
         target = max(0, min(maximum, top + delta))
         guard = {"target": identity, "birth": birth, "before": top, "count": count,
                  "maximum": maximum, "action": action, "lines": lines}
+        if name in _RICH_EDIT:
+            guard["pixel_range"] = desktop.pixel_range
+            if action == "down" and desktop.at_bottom:
+                target = top
         response = {"ok": True, "class_name": name, "action": action, "lines": lines,
                     "before": top, "requested": target, "at_boundary": top == target}
         ensure_target()
@@ -297,6 +348,8 @@ def _execute(desktop, hwnd, pid, child, action, lines, apply, expected):
             raise _Stop("SCROLL_PREVIEW_STALE")
         if target != top:
             if desktop.position(child, name) != (top, count, maximum):
+                raise _Stop("SCROLL_PREVIEW_STALE")
+            if name in _RICH_EDIT and desktop.pixel_range != guard["pixel_range"]:
                 raise _Stop("SCROLL_PREVIEW_STALE")
             ensure_target()
             check()
@@ -310,10 +363,12 @@ def _execute(desktop, hwnd, pid, child, action, lines, apply, expected):
         after, current_count, current_max = desktop.position(child, name)
         check()
         ensure_target()
-        if (after, current_count, current_max) != (target, count, maximum):
+        clipped = (name in _RICH_EDIT and desktop.at_bottom and top < after < target)
+        if ((after != target and not clipped) or (current_count, current_max) != (count, maximum)
+                or (name in _RICH_EDIT and desktop.pixel_range[:2] != guard["pixel_range"][:2])):
             raise _Stop("SCROLL_READBACK_FAILED")
         return {**response, "mode": "apply", "after": after, "changed": after != top,
-                "verified": True}
+                "verified": True, "clipped_at_bottom": clipped}
 
 
 def _worker(hwnd, pid, child, action, lines, apply, expected):
@@ -365,25 +420,67 @@ def scroll_window(hwnd: int, pid: int, child_hwnd: int, action: str, lines: int 
         _LOCK.release()
 
 
-def _sample_window():
+def _sample_window(mode="fixture"):
     """Self-contained off-screen process with no controller-specific handlers."""
     user = ct.WinDLL("user32", use_last_error=True)
     create = _bind(user, "CreateWindowExW", _P, _U, wt.LPCWSTR, wt.LPCWSTR, _U,
                    _I, _I, _I, _I, _P, _P, _P, _P)
     metrics = _bind(user, "GetSystemMetrics", _I, _I)
-    # WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, WS_POPUP | WS_CAPTION
-    root = create(0x08000080, "Static", "BCU scroll probe", 0x80C00000,
-                  metrics(76) - 1400, metrics(77), 580, 270, None, None, None, None)
+    # WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, WS_POPUP | WS_CAPTION | WS_CLIPCHILDREN
+    extended = mode in ("rich-fixture", "text-fixture")
+    text = mode == "text-fixture"
+    instance, parent_class = None, "Static"
+    if text:
+        # A Static label is sufficient for scroll tests but not a reliable
+        # printing parent. Give visual tests a regular DefWindowProc window.
+        class WindowClass(ct.Structure):
+            _fields_ = [("style", _U), ("wndproc", _P), ("class_extra", _I),
+                        ("win_extra", _I), ("instance", _P), ("icon", _P),
+                        ("cursor", _P), ("background", _P), ("menu", wt.LPCWSTR),
+                        ("classname", wt.LPCWSTR)]
+
+        _bind(user, "SetThreadDpiAwarenessContext", _P, _P)(_P(-4))
+        instance = _bind(ct.WinDLL("kernel32"), "GetModuleHandleW", _P, wt.LPCWSTR)(None)
+        parent_class = f"BCU.TextProbe.{os.getpid()}"
+        cls = WindowClass(0, ct.cast(user.DefWindowProcW, _P), 0, 0, instance,
+                          None, None, 6, None, parent_class)
+        if not _bind(user, "RegisterClassW", wt.WORD, _P)(ct.byref(cls)):
+            raise ct.WinError(ct.get_last_error())
+    root = create(0x08000080, parent_class, "BCU Win32 probe", 0x82C00000,
+                  metrics(76) - 1800, metrics(77), 1120 if extended else 580, 310,
+                  None, None, instance, None)
     if not root:
         raise ct.WinError(ct.get_last_error())
     try:
         # WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_BORDER
         styles = 0x50A00000
-        edit = create(0, "Edit", "\r\n".join(f"row {i}" for i in range(100)),
+        initial = "保留原文。" if text else "\r\n".join(f"row {i}" for i in range(100))
+        edit = create(0, "Edit", initial,
                       styles | 0x44, 5, 5, 250, 174, root, 101, None, None)
         listing = create(0, "ListBox", "", styles, 270, 5, 250, 174, root, 102, None, None)
         if not edit or not listing:
             raise ct.WinError(ct.get_last_error())
+        if extended:
+            # Load only system DLLs in this private sample. Do not inject into other apps.
+            libraries = [ct.WinDLL(dll, winmode=0x800) for dll in ("riched20.dll", "msftedit.dll")]
+            rich = [create(0, kind, initial, styles | 0x44, x, 5, 250, 174, root, n, None, None)
+                    for n, x, kind in [(103, 535, "RichEdit20W"), (104, 800, "RICHEDIT50W")]]
+            if not all(rich) or not libraries:
+                raise _Stop("RICH_SAMPLE_INIT_FAILED")
+            if text:
+                selected = create(0, "Edit", "selected", 0x50800000,
+                                  5, 192, 180, 30, root, 105, None, None)
+                protected = create(0, "Edit", "", 0x50800020,
+                                   205, 192, 180, 30, root, 106, None, None)
+                readonly = create(0, "Edit", "read-only", 0x50800800,
+                                  405, 192, 180, 30, root, 107, None, None)
+                if not all((selected, protected, readonly)):
+                    raise _Stop("SAMPLE_INIT_FAILED")
+                # The fixture seeds its own caret. No controller can reposition it.
+                seed = _bind(user, "SendMessageW", wt.LPARAM, _P, _U, wt.WPARAM, wt.LPARAM)
+                for h in (edit, *rich):
+                    seed(h, 0xB1, len(initial), len(initial))  # EM_SETSEL
+                seed(selected, 0xB1, 0, 4)
         add = _bind(user, "SendMessageW", wt.LPARAM, _P, _U, wt.WPARAM, wt.LPCWSTR)
         for i in range(100):
             if add(listing, 0x180, 0, f"entry {i}") != i:  # LB_ADDSTRING, own fixture only
@@ -402,18 +499,27 @@ def _sample_window():
         msg = wt.MSG()
         pump = _bind(user, "PeekMessageW", _I, _P, _P, _U, _U, _U)
         dispatch = _bind(user, "DispatchMessageW", wt.LPARAM, _P)
+        redraw = _bind(user, "RedrawWindow", _I, _P, _P, _P, _U)
+        next_redraw = 0
         deadline = time.monotonic() + 25
         while not stop.is_set() and time.monotonic() < deadline:
             while pump(ct.byref(msg), None, 0, 0, 1):
                 dispatch(ct.byref(msg))
+            if text and time.monotonic() >= next_redraw:
+                # A fully off-screen window may not redraw without invalidation.
+                # Only the fixture repaints its own children. No external targeting.
+                redraw(root, None, None, 0x185)  # INVALIDATE | ERASE | ALLCHILDREN | UPDATENOW
+                next_redraw = time.monotonic() + .05
             stop.wait(.005)
     finally:
         _bind(user, "DestroyWindow", _I, _P)(root)
 
 
 @contextmanager
-def _fixture():
-    with subprocess.Popen(_command("fixture"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+def _fixture(mode="fixture"):
+    if mode not in ("fixture", "rich-fixture", "text-fixture"):
+        raise _Stop("INVALID_FIXTURE")
+    with subprocess.Popen(_command(mode), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           creationflags=subprocess.CREATE_NO_WINDOW) as sample:
         try:
             data = json.loads(sample.stdout.readline())
@@ -440,7 +546,7 @@ def self_test():
     focus_changes = 0
     results = {}
     try:
-        with _fixture() as sample:
+        with _fixture("rich-fixture") as sample:
             if initial != desktop_state.foreground():
                 raise _Stop("FOREGROUND_CHANGED")
             attached = desktop.bind_window(sample["hwnd"], sample["pid"])
@@ -451,7 +557,7 @@ def self_test():
                 inspection = desktop.inspect_controls(token)
                 if not inspection["ok"]:
                     return inspection
-                for name in ("ListBox", "Edit"):
+                for name in ("ListBox", "Edit", "RichEdit20W", "RICHEDIT50W"):
                     controls = [item["hwnd"] for item in inspection["controls"]
                                 if item["class_name"] == name]
                     if len(controls) != 1:
@@ -490,8 +596,8 @@ def self_test():
 if __name__ == "__main__":
     if sys.argv[1:] == ["worker"]:
         print(json.dumps(_worker(*json.load(sys.stdin.buffer))))
-    elif sys.argv[1:] == ["fixture"]:
-        _sample_window()
+    elif len(sys.argv) == 2 and sys.argv[1] in ("fixture", "rich-fixture", "text-fixture"):
+        _sample_window(sys.argv[1])
     elif sys.argv[1:] == ["--self-test"]:
         report = self_test()
         print(json.dumps(report))

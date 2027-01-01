@@ -80,40 +80,4 @@ function publish(filename, state) {
   }
 }
 
-function session(write, onError, clock = globalThis) {
-  let timer;
-  let current;
-  function clear() {
-    if (timer !== undefined) clock.clearInterval(timer);
-    timer = undefined;
-    current = undefined;
-  }
-  function stop() {
-    clear();
-    write("stopped");
-  }
-  function start(mode) {
-    clear();
-    write(mode);
-    current = mode;
-    if (mode === "live") {
-      timer = clock.setInterval(() => {
-        try {
-          write("live");
-        } catch {
-          try { stop(); } catch { /* The reader independently enforces expiry. */ }
-          onError();
-        }
-      }, 10000);
-    }
-  }
-  return {
-    start,
-    stop,
-    dispose() {
-      if (current) stop();
-    },
-  };
-}
-
-module.exports = { snapshot, publish, session };
+module.exports = { snapshot, publish };

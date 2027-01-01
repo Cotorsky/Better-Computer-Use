@@ -8,10 +8,11 @@ import secrets
 import threading
 import time
 
-from . import desktop
+from . import desktop, widgets
 from .policy import denied
 
-ACTIONS = {"explorer.refresh", "explorer.select", "scroll.up", "scroll.down"}
+EXTENDED = {"text.append", "list.select", "control.check", "control.select", "control.invoke"} | widgets.ACTIONS
+ACTIONS = {"explorer.refresh", "explorer.select", "scroll.up", "scroll.down"} | EXTENDED
 
 
 def enabled():
@@ -55,12 +56,21 @@ def _topology(window):
         return {}
 
 
-def status(binding):
+def tabs(binding, folder=""):
+    def read(window):
+        if not _folder(window):
+            return denied("EXPECTED_EXPLORER_FOLDER")
+        from .explorer import explorer_tabs
+        return explorer_tabs(window.hwnd, window.pid, folder=folder)
+    return desktop._with_binding(binding, read)
+
+
+def status(binding, tab_id=0):
     def read(window):
         if not _folder(window):
             return denied("EXPECTED_EXPLORER_FOLDER")
         from .explorer import explorer_action
-        result = dict(explorer_action(window.hwnd, window.pid))
+        result = dict(explorer_action(window.hwnd, window.pid, **({"tab_id":tab_id} if tab_id else {})))
         result.pop("state_token", None)
         if result.get("error") == "AMBIGUOUS_OR_UNSUPPORTED_TABS":
             result.update(_topology(window))
@@ -80,6 +90,24 @@ class _Plan:
 def _validate(action, params):
     if not isinstance(action, str) or action not in ACTIONS or type(params) is not dict:
         return False
+    if action in widgets.ACTIONS:
+        return widgets.valid(action,params)
+    if action.startswith("explorer.") and "tab_id" in params:
+        if not desktop._integer(params["tab_id"], 1, 0xffffffff):
+            return False
+        params = {k:v for k,v in params.items() if k!="tab_id"}
+    if action in EXTENDED:
+        if not desktop._integer(params.get("child_hwnd"), 1, 0xffffffff):
+            return False
+        fields=set(params)-{"child_hwnd"}
+        if action=="control.invoke":
+            return not fields
+        if action=="control.check":
+            return fields=={"checked"} and type(params["checked"]) is bool
+        if action in ("list.select","control.select"):
+            return fields=={"index"} and desktop._integer(params["index"],0,65534 if action=="list.select" else 999)
+        return (fields=={"text"} and type(params["text"]) is str and 1<=len(params["text"])<=1024
+                and not any(ord(c)<32 and c not in "\n\r\t" or 0xd800<=ord(c)<=0xdfff for c in params["text"]))
     if action == "explorer.refresh":
         return not params
     if action == "explorer.select":
@@ -94,6 +122,16 @@ def _validate(action, params):
 def _dispatch(window, action, params, guard=None):
     if not _background(window):
         return denied("BACKGROUND_REQUIRED")
+    if action in widgets.ACTIONS:
+        return widgets.widget_action(window, action, params, guard)
+    if action in ("text.append","list.select"):
+        from .text import text_action
+        return text_action(window.hwnd, window.pid, action.split(".")[1], **params,
+                           apply=guard is not None, expected=guard)
+    if action.startswith("control."):
+        from .control import control_action
+        return control_action(window.hwnd, window.pid, action, **params,
+                              apply=guard is not None, expected=guard)
     if action.startswith("explorer."):
         if not _folder(window):
             return denied("EXPECTED_EXPLORER_FOLDER")
@@ -112,9 +150,20 @@ class WindowPlans:
         self.pending = {}
         self.lock = threading.Lock()
 
+    def _forget(self, key):
+        with self.lock:
+            self.pending.pop(key, None)
+
+    def release(self, binding):
+        with self.lock:
+            self.pending = {k:p for k,p in self.pending.items() if p.binding != binding}
+            return desktop.release_window(binding)
+
     def preview(self, binding, action, params):
         if not _validate(action, params):
             return denied("INVALID_WINDOW_ACTION")
+        if action in EXTENDED and action not in enabled():
+            return denied("ACTION_DISABLED")
         params = deepcopy(params)
         with self.lock:
             result = dict(desktop._with_binding(binding, lambda w: _dispatch(w, action, params)))
@@ -122,6 +171,8 @@ class WindowPlans:
             result.pop("expires_in", None)  # Only the outer plan TTL applies to the client.
             if not result.get("ok"):
                 return result
+            if result.get("authorized") is False:
+                return dict(ok=True, action=action, preview=result, enabled=False)
             if not guard:
                 return denied("MISSING_TARGET_GUARD")
             response = dict(ok=True, action=action, preview=result, enabled=action in enabled())
@@ -133,6 +184,11 @@ class WindowPlans:
                     return denied("TOO_MANY_PENDING_PLANS")
                 key = secrets.token_urlsafe(24)
                 self.pending[key] = _Plan(binding, action, params, deepcopy(guard), now + 30)
+                # Release unsubmitted text even if the server stays idle.
+                if "text" in params:
+                    timer = threading.Timer(30, self._forget, (key,))
+                    timer.daemon = True
+                    timer.start()
                 response.update(plan=key, expires_in=30)
             return response
 
