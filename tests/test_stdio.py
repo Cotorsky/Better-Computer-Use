@@ -21,7 +21,8 @@ async def check(folder):
             names = {t.name for t in (await client.list_tools()).tools}
             assert {"bcu_snapshot", "bcu_system_preview", "bcu_route", "bcu_workbench_submit",
                     "bcu_workbench_status","bcu_workbench_cancel","bcu_readiness","bcu_psd_inspect",
-                    "bcu_control_capabilities","bcu_explorer_tabs"} <= names
+                    "bcu_control_capabilities","bcu_explorer_tabs","bcu_window_support",
+                    "bcu_qt_capabilities","bcu_electron_capabilities","bcu_text_preview","bcu_editor_status"} <= names
 
             async def call(name, **kwargs):
                 out = await client.call_tool("bcu_" + name, kwargs)
@@ -37,11 +38,14 @@ async def check(folder):
             assert preview["ok"] and "plan" not in preview
             assert (await call("system_read", action="capabilities"))["ok"]
             assert (await call("route", app="browser"))["mode"] == "host_handoff"
-            assert len((await call("route", app="all"))["routes"]) == 12
+            assert len((await call("route", app="all"))["routes"]) == 14
             assert not (await call("window_apply", plan="invalid"))["ok"]
             assert not (await call("window_preview", binding="expired",action="text.append",
                                    params={"child_hwnd":101,"text":"合成样本"}))["ok"]
             assert not (await call("control_capabilities",binding="expired"))["ok"]
+            assert not (await call("window_support",binding="expired"))["ok"]
+            for name in ("qt_capabilities","electron_capabilities","wpf_capabilities"):
+                assert not (await call(name,binding="expired"))["ok"]
             assert not (await call("explorer_tabs",binding="expired"))["ok"]
             assert not (await call("psd_inspect",file="../x.psd"))["ok"]
             assert not (await call("readiness",feature="invalid"))["ok"]

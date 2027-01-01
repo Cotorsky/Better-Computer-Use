@@ -20,7 +20,9 @@ STATES={"queued":"排队中","running":"处理中","succeeded":"已完成","fail
 
 def load_config():
     home=Path(os.environ.get("CODEX_HOME", Path.home()/".codex"))
-    cfg=tomllib.loads((home/"config.toml").read_text("utf-8-sig"))["mcp_servers"]["bcu"]
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+    from bcu_profile import read_service
+    cfg=read_service(home)
     if not cfg.get("enabled",True):
         raise ValueError("服务未启用")
     for key in ("BCU_VSCODE_EXE","BCU_BLENDER_EXE","BCU_BLENDER_ROOT"):
@@ -159,7 +161,9 @@ class Board:
 
 
 if __name__=="__main__":
-    exe=Path(__file__).absolute().parents[1]/".venv"/"Scripts"/"pythonw.exe"
+    sys.path.insert(0,str(Path(__file__).resolve().parent))
+    from bcu_profile import read_service
+    exe=Path(read_service()["command"]).with_name("pythonw.exe")
     if Path(sys.executable).parent!=exe.parent and exe.exists():
         subprocess.Popen([str(exe),"-I",str(Path(__file__).absolute())],creationflags=subprocess.CREATE_NO_WINDOW)
         sys.exit(0)

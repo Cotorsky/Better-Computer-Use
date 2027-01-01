@@ -198,8 +198,15 @@ def _execute(d, hwnd, pid, action, child, text, index, apply, expected):
     if "\r" in addition and not identity["chain"][0][4] & 4:
         raise _Stop("SINGLE_LINE_EDIT")
 
-    def ensure():
-        if d.fingerprint(hwnd, pid, child) != identity or scroll._process_birth(pid) != birth:
+    def ensure(after_append=False):
+        current=d.fingerprint(hwnd, pid, child)
+        if after_append and name in scroll._RICH_EDIT and d.write_attempted:
+            # RichEdit may add WS_VSCROLL while reflowing the appended text.
+            # Never mask any change during the pre-write identity checks.
+            previous_style=identity["chain"][0][4]
+            if current["chain"][0][4]==(previous_style | 0x00200000):
+                current["chain"][0][4]=previous_style
+        if current != identity or scroll._process_birth(pid) != birth:
             raise _Stop("TARGET_CHANGED")
         d.background_only(pid)
         check()
@@ -235,9 +242,9 @@ def _execute(d, hwnd, pid, action, child, text, index, apply, expected):
         for _ in range(6):
             time.sleep(.01)
             check()
-        ensure()
+        ensure(after_append=is_edit)
         after = read()
-        ensure()
+        ensure(after_append=is_edit)
         if is_edit:
             value, _, _ = after
             if not value.startswith(old) or _normalize(value[len(old):]) != _normalize(addition):
@@ -257,7 +264,7 @@ def _worker(*args):
         result = _execute(d, *args)
     except _Stop as exc:
         result = {"ok": False, "error": str(exc), "outcome_unknown": d.write_attempted}
-    return {**result, "write_attempted": d.write_attempted,
+    return {**result, **scroll._event_report(d), "write_attempted": d.write_attempted,
             "list_item_focus_events": d.list_item_focus_events,
             "foreground_changes_seen": d.foreground_changes, "focus_changes_seen": d.focus_changes}
 
@@ -312,8 +319,7 @@ def self_test():
     try:
         with scroll._fixture("text-fixture") as sample:
             pid, hwnd = sample["pid"], sample["hwnd"]
-            if initial != d.foreground():
-                raise _Stop("FOREGROUND_CHANGED")
+            d.background_only(pid)
             attached = desktop.bind_window(hwnd, pid)
             if not attached["ok"]:
                 return attached
@@ -408,14 +414,14 @@ def self_test():
                         check()
             finally:
                 desktop.release_window(token)
-        if initial != d.foreground():
-            raise _Stop("FOREGROUND_CHANGED")
-        return {"ok": True, "verified": verified, "rejected": blocked,
+        return {"ok": True, "verified": verified, "rejected": blocked, **scroll._event_report(d),
+                "same_foreground_at_end": initial == d.foreground(),
                 "list_item_focus_events": d.list_item_focus_events,
                 "changed_regions": pictures, "foreground_changes_seen": d.foreground_changes,
                 "focus_changes_seen": d.focus_changes}
     except _Stop as exc:
         return {"ok": False, "error": str(exc), "stage": stage, "verified": verified,
+                **scroll._event_report(d),
                 "changed_regions": pictures, "foreground_changes_seen": d.foreground_changes,
                 "focus_changes_seen": d.focus_changes}
 

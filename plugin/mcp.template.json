@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "bcu": {
+      "command": "@INSTALLED_PYTHON@",
+      "args": [
+        "-I",
+        "-B",
+        "-m",
+        "bcu.server"
+      ],
+      "startup_timeout_sec": 30,
+      "tool_timeout_sec": 90,
+      "env": {}
+    }
+  }
+}

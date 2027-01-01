@@ -14,10 +14,14 @@ import secrets
 import struct
 import subprocess
 import sys
+import sysconfig
 import threading
 import time
 
 if sys.platform == "win32":
+    if __name__ == "__main__" and len(sys.argv)==4 and sys.argv[1]=="--isolated":
+        import site
+        site.addsitedir(sys.argv[2])
     import pywintypes
     import win32api as api
     import win32con as con
@@ -38,7 +42,7 @@ _TTL = 300
 _MAX_BINDINGS = 64
 _LOCK = threading.Lock()
 _CAPTURES = threading.BoundedSemaphore(2)
-_EXCLUDED = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
+_EXCLUDED = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "#32769"}
 
 
 @dataclass(frozen=True)
@@ -148,8 +152,14 @@ def release_window(binding: str) -> dict:
 
 def _run_worker(mode, payload, timeout):
     try:
+        args = [sys.executable, "-I", str(Path(__file__).resolve()), mode]
+        if mode == "capture":
+            # A venv launcher can outlive its timeout as a grandchild. Pin the
+            # real interpreter, then load only this installation's libraries.
+            args = [sys._base_executable, "-I", "-S", str(Path(__file__).resolve()),
+                    "--isolated",sysconfig.get_path("purelib"),mode]
         result = subprocess.run(
-            [sys.executable, "-I", str(Path(__file__).resolve()), mode],
+            args,
             input=json.dumps(payload).encode("ascii"),
             capture_output=True, timeout=timeout,
             creationflags=subprocess.CREATE_NO_WINDOW,
@@ -257,6 +267,12 @@ def snapshot(binding: str, max_width: int = 1280, timeout_ms: int = 3000,
         return _error("INVALID_ARGUMENT")
 
     def capture(window):
+        if window.class_name in _EXCLUDED:
+            return _error("CAPTURE_PROTECTED")
+        if __package__:
+            from .text import _SENSITIVE
+            if window.executable.casefold() in _SENSITIVE:
+                return _error("CAPTURE_PROTECTED")
         if not _CAPTURES.acquire(blocking=False):
             return _error("CAPTURE_BUSY")
         try:
@@ -288,7 +304,9 @@ def _capture(window, max_width):
     if gui.IsIconic(hwnd):
         return _error("WINDOW_MINIMIZED")
     affinity = wt.DWORD()
-    if _user.GetWindowDisplayAffinity(hwnd, ct.byref(affinity)) and affinity.value:
+    if not _user.GetWindowDisplayAffinity(hwnd, ct.byref(affinity)):
+        return _error("CAPTURE_PROTECTION_UNKNOWN")
+    if affinity.value:
         return _error("CAPTURE_PROTECTED")
     left, top, right, bottom = gui.GetWindowRect(hwnd)
     width, height = right - left, bottom - top
@@ -561,7 +579,7 @@ def _probe(rounds):
 
 
 if __name__ == "__main__":
-    mode = sys.argv[1]
+    mode = sys.argv[-1]
     if mode == "fixture":
         _fixture()
     else:

@@ -254,8 +254,15 @@ class ScrollLiveTests(unittest.TestCase):
         self.assertTrue(report["separate_process"])
         self.assertEqual(report["positions"], {kind: [0, 5, 0] for kind in
                                                ("Edit", "ListBox", "RichEdit20W", "RICHEDIT50W")})
-        self.assertEqual(report["foreground_changes_seen"], 0)
-        self.assertEqual(report["focus_changes_seen"], 0)
+        self.assertIsNone(report["concurrency"]["blocked_by"])
+        self.assertEqual(report["concurrency"]["target_foreground_events"], 0)
+        self.assertEqual(report["concurrency"]["target_focus_events"], 0)
+        self.assertEqual(report["concurrency"]["target_thread_changes"], 0)
+        self.assertEqual(report["concurrency"]["unknown_events"], 0)
+        self.assertLessEqual(report["foreground_changes_seen"],
+                             report["concurrency"]["external_foreground_events"])
+        self.assertLessEqual(report["focus_changes_seen"],
+                             report["concurrency"]["external_focus_events"])
 
     def test_plan_roundtrip_on_the_independent_sample(self):
         from bcu import desktop, live

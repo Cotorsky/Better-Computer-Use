@@ -76,7 +76,8 @@ if __name__ == "__main__":
     import sys
     if "--registered" in sys.argv:
         home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"))
-        cfg = tomllib.loads((home / "config.toml").read_text("utf-8-sig"))["mcp_servers"]["bcu"]
+        from bcu_profile import read_service
+        cfg=read_service(home)
         lines = ["[mcp_servers.bcu]", "command = " + json.dumps(cfg["command"], ensure_ascii=False),
                  "args = " + json.dumps(cfg["args"]), "[mcp_servers.bcu.env]"]
         lines.extend(k + " = " + json.dumps(v, ensure_ascii=False) for k, v in cfg["env"].items())

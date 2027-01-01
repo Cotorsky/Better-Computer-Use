@@ -103,6 +103,30 @@ class TextProtocol(unittest.TestCase):
         self.assertEqual(self.run_action(guard=preview["guard"])["error"], "TEXT_PREVIEW_STALE")
         self.assertFalse(self.control.write_attempted)
 
+    def test_richedit_reflow_is_not_a_new_target(self):
+        self.control.identity["class_name"]="RichEdit20W"
+        guard=self.run_action()["guard"]
+        append=self.control.append
+        def reflow(*args):
+            append(*args)
+            self.control.identity["chain"][0][4]|=0x00200000
+        self.control.append=reflow
+        self.assertTrue(self.run_action(guard=guard)["verified"])
+
+    def test_reject_style_change_outside_verified_reflow(self):
+        self.control.identity["class_name"]="RICHEDIT50W"
+        guard=self.run_action()["guard"]
+        self.control.identity["chain"][0][4]|=0x00200000
+        self.assertEqual(self.run_action(guard=guard)["error"],"TEXT_PREVIEW_STALE")
+        self.assertFalse(self.control.write_attempted)
+        guard=self.run_action()["guard"]
+        append=self.control.append
+        def other_change(*args):
+            append(*args)
+            self.control.identity["chain"][0][4]|=0x800
+        self.control.append=other_change
+        self.assertEqual(self.run_action(guard=guard)["error"],"TARGET_CHANGED")
+
     def test_last_moment_change_causes_refusal(self):
         guard = self.run_action()["guard"]
         self.control.edit_state = Mock(side_effect=[("原文", 2, 64), ("变化", 2, 64)])
@@ -264,8 +288,14 @@ class TextLiveTests(unittest.TestCase):
         self.assertEqual(result["verified"]["ListBox"], "index_3")
         for kind in ("Edit", "RichEdit20W", "RICHEDIT50W"):
             self.assertEqual(result["verified"][kind], "prefix_and_chinese_suffix")
-        self.assertEqual(result["foreground_changes_seen"], 0)
-        self.assertEqual(result["focus_changes_seen"], 0)
+        stats = result["concurrency"]
+        self.assertIsNone(stats["blocked_by"])
+        self.assertEqual(stats["target_foreground_events"], 0)
+        self.assertEqual(stats["target_focus_events"], 0)
+        self.assertEqual(stats["target_thread_changes"], 0)
+        self.assertEqual(stats["unknown_events"], 0)
+        self.assertLessEqual(result["foreground_changes_seen"], stats["external_foreground_events"])
+        self.assertLessEqual(result["focus_changes_seen"], stats["external_focus_events"])
         if os.getenv("BCU_LIVE_TEXT_CAPTURE") == "1":
             self.assertEqual(result["changed_regions"], {name: True for name in result["verified"]})
 

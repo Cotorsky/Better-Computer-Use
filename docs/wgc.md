@@ -1,6 +1,6 @@
 # Windows.Graphics.Capture 单窗口取帧
 
-MCP 的窗口截图默认关闭。没有启用 `BCU_CAPTURE=1` 时，`bcu_snapshot` 返回 `CAPTURE_DISABLED`，无须为窗口枚举或系统设置开启截图。窗口内容可能包含私人数据。只在用户允许查看指定窗口时使用，并且不要把截图写入日志。
+日常插件允许按需单窗截图。独立 MCP 未启用 `BCU_CAPTURE=1` 时，`bcu_snapshot` 返回 `CAPTURE_DISABLED`。无需为窗口枚举或系统设置开启截图。无法核实窗口保护状态时会返回 `CAPTURE_PROTECTION_UNKNOWN`。窗口内容可能包含私人数据。只在用户允许查看指定窗口时使用，并且不要把截图写入日志。
 
 ## 支持范围
 

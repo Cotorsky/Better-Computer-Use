@@ -9,6 +9,31 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 
+def verified_background_observation(out):
+    """Moving the user's focus elsewhere is allowed. Every notification must be accounted for."""
+    stats=out["concurrency"]
+    return (stats["blocked_by"] is None and stats["samples"] > 0
+            and stats["target_foreground_events"] == stats["target_focus_events"] == 0
+            and stats["target_thread_changes"] == stats["unknown_events"] == stats["list_item_events"] == 0
+            and stats["events_seen"] == stats["external_foreground_events"]+stats["external_focus_events"]
+            and 0 <= out["foreground_changes_seen"] <= stats["external_foreground_events"]
+            and 0 <= out["focus_changes_seen"] <= stats["external_focus_events"])
+
+
+class ObservationChecks(unittest.TestCase):
+    def test_only_fully_attributed_external_events_are_safe(self):
+        stats=dict(blocked_by=None,samples=3,target_foreground_events=0,target_focus_events=0,
+                   target_thread_changes=0,unknown_events=0,list_item_events=0,events_seen=3,
+                   external_foreground_events=1,external_focus_events=2)
+        out=dict(foreground_changes_seen=1,focus_changes_seen=2,concurrency=stats)
+        self.assertTrue(verified_background_observation(out))
+        for key in ("target_foreground_events","target_focus_events","target_thread_changes",
+                    "unknown_events","list_item_events","events_seen","blocked_by"):
+            self.assertFalse(verified_background_observation({**out,"concurrency":{**stats,key:1}}))
+        self.assertFalse(verified_background_observation({**out,"foreground_changes_seen":2}))
+        self.assertFalse(verified_background_observation({**out,"focus_changes_seen":3}))
+
+
 async def run(sample):
     args = StdioServerParameters(command=sys.executable, args=["-m", "bcu.server"],
                                  env={"BCU_CAPTURE":"0", "BCU_ALLOW_ACTIONS":"",
@@ -35,9 +60,10 @@ async def run(sample):
                         p = await call("window_preview", binding=key, action=action,
                                        params={"child_hwnd":target, "lines":4})
                         assert p.get("plan") and "guard" not in p["preview"], p
+                        assert verified_background_observation(p["preview"]),p["preview"]
                         out = await call("window_apply", plan=p["plan"])
                         assert out.get("verified") and out["after"] == expected, out
-                        assert out["foreground_changes_seen"] == out["focus_changes_seen"] == 0
+                        assert verified_background_observation(out),out
                         assert not (await call("window_apply", plan=p["plan"]))["ok"]
             finally:
                 await call("release", binding=key)

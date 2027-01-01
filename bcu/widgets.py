@@ -107,7 +107,7 @@ def widget_action(window, action, params, guard=None):
             check()
             if type(response) is not dict or response.get("ok") is not True:
                 return dict(ok=False, error="PROVIDER_REFUSED", outcome_unknown=guard is not None)
-            result = dict(ok=True,action=action,focus_changes_seen=d.focus_changes,
+            result = dict(**scroll._event_report(d),ok=True,action=action,focus_changes_seen=d.focus_changes,
                           foreground_changes_seen=d.foreground_changes)
             if guard is None:
                 code = response.get("plan")

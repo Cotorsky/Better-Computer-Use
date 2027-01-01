@@ -8,6 +8,171 @@ from unittest.mock import Mock, patch
 
 from bcu import explorer as ex
 
+if __package__:
+    from .test_concurrency import ScriptedDesktop, FG
+else:
+    from test_concurrency import ScriptedDesktop, FG
+
+
+class _ShellEvents(ScriptedDesktop):
+    """Simulated Explorer target and two pre-existing unrelated programs."""
+
+    def __init__(self):
+        super().__init__()
+        self.windows[40] = (4004, 404)
+        self.minimized = False
+        self.classes = {10: "WindowA", 20: "WindowB", 30: "CabinetWClass",
+                        32: "Other", 40: "CabinetWClass"}
+
+    def _minimized(self, hwnd):
+        return self.minimized
+
+    def top_level(self, hwnd):
+        if hwnd not in self.classes:
+            return None
+        return self.owner(hwnd), self.owner(hwnd), self.classes[hwnd]
+
+    def initial_windows(self):
+        return {hwnd: self.top_level(hwnd) for hwnd in self.classes}
+
+    def is_app(self, hwnd):
+        return hwnd in self.classes
+
+
+class ShellConcurrency(unittest.TestCase):
+    def setUp(self):
+        self.d = _ShellEvents()
+        self.guard = ex._ShellMonitor(self.d, 303, 30)
+
+    def test_switches_between_existing_non_shell_windows_are_not_an_error(self):
+        with self.guard.running():
+            self.d.fg, self.d.focus[0] = 20, (20, 21)
+            self.d.push(FG, 20)
+            self.guard.check()
+            self.d.fg, self.d.focus[0] = 10, (10, 11)
+            self.d.push(FG, 10)
+            self.guard.check()
+        self.assertEqual(self.d.foreground_changes, 2)
+        self.assertEqual(self.guard.stats["external_foreground_events"], 2)
+        self.assertIsNone(self.guard.stats["blocked_by"])
+
+    def test_shell_sibling_activation_in_same_or_another_process_stops(self):
+        for h, code in [(32, "TARGET_IN_FOREGROUND"), (40, "SHELL_WINDOW_ACTIVATED")]:
+            d = _ShellEvents()
+            guard = ex._ShellMonitor(d, 303, 30)
+            with self.subTest(window=h), self.assertRaisesRegex(ex._scroll._Stop, code):
+                with guard.running():
+                    d.push(FG, h)
+                    d.push(FG, 10)
+                    guard.check()
+
+    def test_newly_activated_application_is_unknown(self):
+        with self.assertRaisesRegex(ex._scroll._Stop, "NEW_OR_REPLACED_WINDOW"):
+            with self.guard.running():
+                self.d.windows[50] = (5005, 505)
+                self.d.classes[50] = "NewApp"
+                self.d.push(FG, 50)
+                self.guard.check()
+
+    def _hidden_start(self):
+        # Model a pre-existing invisible top-level foreground window. It must
+        # never grant a write or allow any other invisible window to activate.
+        self.d.initial_windows = lambda: {20:self.d.top_level(20)}
+        self.d.hidden_active_root = lambda h: self.d.top_level(h) if h==self.d.fg==10 else None
+
+    def test_hidden_start_is_status_only(self):
+        self._hidden_start()
+        with patch.object(ex,"_ShellDesktop",return_value=self.d), patch.object(ex,"gui",Mock(),create=True):
+            guard=ex._Guard(30,303)
+            try:
+                view=Mock()
+                state=ex._State((30,303,"instance",1,2,False,"private"),3,0,view)
+                self.assertTrue(ex._execute({"action":"status"},lambda:state,guard)["ok"])
+                self.assertTrue(guard.report()["concurrency"]["hidden_foreground"])
+                for apply in (False,True):
+                    r=ex._execute({"action":"refresh","apply":apply},lambda:state,guard)
+                    self.assertEqual(r["error"],"HIDDEN_FOREGROUND_READ_ONLY")
+                    self.assertEqual(r["outcome"],"not_applied")
+                    self.assertNotIn("_digest",r)
+                with self.assertRaisesRegex(ex._Refused,"HIDDEN_FOREGROUND_READ_ONLY"):
+                    guard.before_write()
+                view.Refresh.assert_not_called()
+                self.assertFalse(guard.attempted)
+            finally:
+                guard.close()
+
+    def test_hidden_baseline_never_allows_foreground_switch(self):
+        self._hidden_start()
+        with self.assertRaisesRegex(ex._scroll._Stop,"FOREGROUND_CHANGED"):
+            with self.guard.running():
+                self.d.fg,self.d.focus[0]=20,(20,21)
+                self.guard.check()
+
+    def test_hidden_baseline_must_still_have_confirmed_external_identity(self):
+        self._hidden_start()
+        self.d.top_level=lambda h:None
+        with self.assertRaisesRegex(ex._scroll._Stop,"EVENT_OWNER_UNAVAILABLE"):
+            with self.guard.running():
+                self.fail("Unknown owner was treated as a hidden baseline")
+
+    def test_unknown_visible_application_after_dispatch_cannot_be_ignored(self):
+        with self.assertRaisesRegex(ex._scroll._Stop, "NEW_OR_REPLACED_WINDOW"):
+            with self.guard.running():
+                self.d.write_attempted = True
+                self.d.windows[50] = (5005, 505)
+                self.d.classes[50] = "NewApp"
+                self.d.push(ex._SHOW, 50)
+                self.guard.check()
+
+    def test_minimize_and_restore_are_latched_even_when_no_longer_minimized(self):
+        with self.assertRaisesRegex(ex._scroll._Stop, "MINIMIZED_STATE_CHANGED"):
+            with self.guard.running():
+                self.d.push(ex._MIN_START, 30)
+                self.d.push(ex._MIN_END, 30)
+                self.guard.check()
+        self.assertEqual(self.guard.stats["minimize_events"], 2)
+
+    def test_minimize_snapshot_alone_stops(self):
+        with self.assertRaisesRegex(ex._scroll._Stop, "MINIMIZED_STATE_CHANGED"):
+            with self.guard.running():
+                self.d.minimized = True
+                self.guard.check()
+
+    def test_unknown_effect_after_refresh_cannot_be_reported_as_not_applied(self):
+        view = Mock()
+        state = ex._State((30, 303, "instance", 1, 2, False, "private"), 3, 0, view)
+        args = {"action": "refresh", "key": "11" * 32, "apply": True,
+                "digest": state.digest("11" * 32)}
+        view.Refresh.side_effect = lambda: self.d.push(FG, 40)
+        with (patch.object(ex, "_ShellDesktop", return_value=self.d),
+              patch.object(ex, "gui", Mock(), create=True),
+              patch.object(ex.time, "sleep")):
+            guard = ex._Guard(30, 303)
+            try:
+                result = ex._execute(args, lambda: state, guard)
+                self.assertEqual(result["outcome"], "unknown")
+                self.assertEqual(result["error"], "SHELL_WINDOW_ACTIVATED")
+                view.Refresh.assert_called_once_with()
+            finally:
+                with self.assertRaisesRegex(ex._Refused, "SHELL_WINDOW_ACTIVATED"):
+                    guard.close()
+
+
+@unittest.skipUnless(sys.platform == "win32" and os.getenv("BCU_TEST_CONCURRENCY") == "1",
+                     "Live guard on a self-owned window, never a real Explorer view")
+class ShellObserverSample(unittest.TestCase):
+    def test_shell_guard_on_own_sample_no_shell_operations(self):
+        with ex._scroll._fixture() as sample:
+            guard = ex._Guard(sample["hwnd"], sample["pid"])
+            try:
+                guard.check()
+            finally:
+                guard.close()
+            stats = guard.report()["concurrency"]
+            self.assertGreater(stats["samples"], 0)
+            self.assertIsNone(stats["blocked_by"])
+            self.assertEqual(stats["target_thread_changes"], 0)
+
 
 class PlanTests(unittest.TestCase):
     def setUp(self):

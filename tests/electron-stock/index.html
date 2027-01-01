@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+  <title>Local sample</title>
+  <style>
+    body { font: 18px system-ui; padding: 24px; }
+    label { display: block; margin: 12px 0; }
+    input, select { font: inherit; }
+  </style>
+</head>
+<body>
+  <label>Sample text <input id="sample-input" type="text" value="Original" aria-label="Sample text"></label>
+  <label>Empty notes <input id="sample-empty" type="text" value="" aria-label="Empty notes"></label>
+  <label><input type="checkbox" aria-label="Show outline"> Show outline</label>
+  <label>Example <select size="3" aria-label="Example">
+    <option selected>Example 00</option>
+    <option>Example 01</option>
+    <option>Example 02</option>
+  </select></label>
+  <label>Strength <input type="range" aria-label="Strength" min="0" max="10" value="0"></label>
+  <div id="sample-scroll" role="region" aria-label="Scrollable notes"
+       style="overflow-y:scroll;height:80px;line-height:20px" tabindex="0">
+    one<br>two<br>three<br>four<br>five<br>six<br>seven<br>eight<br>
+    nine<br>ten<br>eleven<br>twelve<br>thirteen<br>fourteen<br>fifteen
+  </div>
+</body>
+</html>

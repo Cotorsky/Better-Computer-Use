@@ -1,5 +1,6 @@
 """Local stdio only. Connectors remain under host control."""
 import os
+import json
 from typing import Any
 from mcp.types import ImageContent
 try:
@@ -24,11 +25,35 @@ plans = Plans(_system)
 window_plans = live.WindowPlans()
 
 
+def _rule_counts():
+    from ._appfiles import configured_path,read_json_bytes
+    counts={}
+    for kind in ("control","widget","qt","wpf","electron"):
+        key="BCU_"+kind.upper()+"_RULES"
+        if not os.getenv(key):
+            counts[kind]=0
+            continue
+        try:
+            data=json.loads(read_json_bytes(configured_path(key),65536).decode("utf-8-sig"))
+            items=data["apps" if kind=="widget" else "rules"]
+            counts[kind]=len(items) if type(items) is list else None
+        except (ValueError,OSError,KeyError,TypeError,RecursionError):
+            counts[kind]=None
+    return counts
+
+
 @server.tool()
 def bcu_capabilities() -> dict:
     """Inspect policy, not hardware availability. Invoke system reads to probe hardware."""
     from .apps import app_route
-    return {"transport": "stdio", "global_input": False, "arbitrary_window_writes": False,
+    return {"transport": "stdio", "version":"0.5.0", "profile":os.getenv("BCU_PROFILE","standalone"),
+            "global_input": False, "arbitrary_window_writes": False,
+            "editor_configured":bool(os.getenv("BCU_EDITOR_EXE")),
+            "qt_rules_configured":bool(os.getenv("BCU_QT_RULES")),
+            "wpf_rules_configured":bool(os.getenv("BCU_WPF_RULES")),
+            "electron_rules_configured":bool(os.getenv("BCU_ELECTRON_RULES")),
+            "declared_rule_counts":_rule_counts(),
+            "direct_text_requires_ime":False,
             "applications": {r["app"]: r["mode"] for r in app_route("all")["routes"]},
             "system_reads": sorted(READS), "system_previews": sorted(WRITES),
             "enabled_writes": sorted(plans.enabled()),
@@ -47,7 +72,7 @@ def bcu_capabilities() -> dict:
 
 @server.tool()
 def bcu_route(app: str = "all", goal: str = "", binding: str = "") -> dict:
-    """Choose by binding and goal: inspect, live, tabs, refresh, click, check, append, select, scroll.up/down, create, copy, move, diagnose. System: volume, audio, media, brightness, input, wifi."""
+    """Choose by binding and goal: inspect, live, tabs, refresh, click, check, append, select, reveal, scroll.up/down, create, copy, move, diagnose. System: volume, audio, media, brightness, input, wifi."""
     from .apps import app_route
     try:
         if binding or goal:
@@ -137,7 +162,18 @@ def bcu_system_read(action: str, params: dict[str, Any] | None = None) -> dict:
 
 @server.tool()
 def bcu_system_preview(action: str, params: dict[str, Any]) -> dict:
-    """Validate syntax only. audio.set {session,percent}, audio.mute {session,muted}, volume.set {percent}, volume.mute {muted}, media.play/pause/next/previous/toggle {app?}, brightness.set {monitor,percent}, wifi.connect {interface,profile,allow_disconnect}, input.set {hwnd,pid,layout}. Never supply passwords."""
+    """Validate syntax, plus per-app support for input.set. audio.set {session,percent}, audio.mute {session,muted}, volume.set {percent}, volume.mute {muted}, media.play/pause/next/previous/toggle {app?}, brightness.set {monitor,percent}, wifi.connect {interface,profile,allow_disconnect}, input.set {hwnd,pid,layout}. Never supply passwords."""
+    if action == "input.set" and action in plans.enabled():
+        preview = _system(action, params)
+        if not preview.get("ok"):
+            return preview
+        actual = _system("input.list", {})
+        if not actual.get("ok") or not actual.get("per_app"):
+            return {"ok":True,"enabled":True,"available":False,"action":action,
+                    "reason":"GLOBAL_LAYOUT_MODE" if actual.get("ok") else "LAYOUT_UNAVAILABLE",
+                    "preview":preview, "for_text":"bcu_text_preview"}
+        if params["layout"].upper() not in actual.get("layouts",[]):
+            return denied("UNKNOWN_LAYOUT")
     return plans.preview(action, params)
 
 
@@ -189,11 +225,81 @@ def bcu_uia_tree(binding: str, limit: int = 60) -> dict:
 
 
 @server.tool()
+def bcu_window_support(binding: str, limit: int = 80) -> dict:
+    """Triage ONE bound window. Class/style candidates only, no values, screenshots, UIA invocation, or authorizations. A preview is still required."""
+    from .support import window_support
+    return window_support(binding, _rule_counts(), limit)
+
+
+@server.tool()
 def bcu_control_capabilities(binding: str, limit: int = 60) -> dict:
     """Inspect native, Qt, WPF and Chromium UIA metadata. A pattern does not authorize a write."""
     from .control import inspect_capabilities
     from .desktop import _with_binding
     return _with_binding(binding,lambda w: inspect_capabilities(w.hwnd,w.pid,limit))
+
+
+@server.tool()
+def bcu_electron_capabilities(binding: str, limit: int = 80) -> dict:
+    """Check approved local Electron controls without enabling debugging or using DOM injection."""
+    from . import electron_native, desktop
+    return desktop._with_binding(binding,lambda w:electron_native.inspect_electron(w.hwnd,w.pid,limit))
+
+
+@server.tool()
+def bcu_wpf_capabilities(binding: str, limit: int = 60) -> dict:
+    """Inspect bound WPF controls with UIA automatic focus disabled. No general UIA write authority."""
+    from . import wpf, desktop
+    return desktop._with_binding(binding,lambda w:wpf.inspect_wpf(w.hwnd,w.pid,limit))
+
+
+@server.tool()
+def bcu_qt_capabilities(binding: str, limit: int = 60) -> dict:
+    """Inspect an existing Qt window via native UIA without auto-focus. Actions require independent rules."""
+    from . import thirdparty, desktop
+    return desktop._with_binding(binding,lambda w:thirdparty.inspect_qt(w.hwnd,w.pid,limit))
+
+
+@server.tool()
+def bcu_editor_status(binding: str, child_hwnd: int) -> dict:
+    """Inspect one verified Scintilla editor's geometry and selection, without returning document contents."""
+    from . import editor, desktop
+    return desktop._with_binding(binding,lambda w: editor.editor_status(w,child_hwnd))
+
+
+@server.tool()
+def bcu_text_preview(binding: str, text: str, child_hwnd: int = 0, widget: str = "", qt_rule: str = "", electron_rule: str = "", wpf_rule: str = "") -> dict:
+    """Preview authorized Unicode append without changing input method. Specify exactly one native control or approved component. Does not press Enter or submit."""
+    from . import desktop, scroll
+    if (sum(map(bool,(child_hwnd,widget,qt_rule,electron_rule,wpf_rule)))!=1 or not text or len(text)>1024 or
+            any(0xd800<=ord(c)<=0xdfff for c in text)):
+        return denied("ONE_TEXT_TARGET_REQUIRED")
+    def route(window):
+        if wpf_rule:
+            return {"ok":True,"action":"wpf.append"}
+        if electron_rule:
+            return {"ok":True,"action":"electron.append"}
+        if qt_rule:
+            return {"ok":True,"action":"qt.append"}
+        if widget:
+            return {"ok":True,"action":"widget.append"}
+        data=desktop._children(window,200)
+        target=next((x for x in data.get("controls",[]) if x["hwnd"]==child_hwnd
+                     and x["visible"] and x["enabled"]),None)
+        if not target:
+            return denied("TEXT_CONTROL_NOT_FOUND")
+        if scroll._class_hint(target["class_name"]) in scroll._EDIT_CLASSES:
+            return {"ok":True,"action":"text.append"}
+        if target["class_name"]=="Scintilla" and window.executable.casefold()=="notepad++.exe":
+            return {"ok":True,"action":"editor.append"}
+        return denied("USE_APP_TEXT_INTERFACE")
+    result=desktop._with_binding(binding,route)
+    if not result.get("ok"):
+        return result
+    rule = qt_rule or wpf_rule or electron_rule
+    params={"rule":rule} if rule else ({"widget":widget} if widget else {"child_hwnd":child_hwnd})
+    out=window_plans.preview(binding,result["action"],{**params,"text":text})
+    return {**out,"uses_ime":False,"simulated_keystrokes":False,"clipboard":False}
 
 
 @server.tool()
@@ -210,7 +316,7 @@ def bcu_explorer_status(binding: str, tab_id: int = 0) -> dict:
 
 @server.tool()
 def bcu_window_preview(binding: str, action: str, params: dict[str, Any]) -> dict:
-    """Authorized targets only. explorer.refresh/select {tab_id?,item for select}, scroll.up/down {child_hwnd,lines?}, text.append {child_hwnd,text}, list.select/control.select {child_hwnd,index}, control.check {child_hwnd,checked}, control.invoke {child_hwnd}. Opted-in widget.append/check/invoke/select/scroll require widget instead of child_hwnd. No secrets."""
+    """Authorized targets only. explorer.refresh/select {tab_id?,item for select}, scroll.up/down {child_hwnd,lines?}, list.select/control.select/report.reveal {child_hwnd,index}, control.check {child_hwnd,checked}, control.invoke {child_hwnd}. qt.* and wpf.* check/select/scroll {rule,checked/index/lines}. wpf.scroll and electron.scroll allow lines +1 or -1. Configured editor.scroll/select require child_hwnd plus first_line or start/end. Opted-in widget.* require widget. For text use bcu_text_preview. No secrets."""
     return window_plans.preview(binding, action, params)
 
 

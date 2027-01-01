@@ -1,0 +1,25 @@
+{
+  "name": "better-computer-use",
+  "version": "0.5.0",
+  "description": "Windows 后台窗口与应用操作。优先使用专用接口，支持单窗口观察、受限控件、中文输入和并行工作台。",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Better Computer Use",
+    "composerIcon": "./assets/mark.svg",
+    "logo": "./assets/mark.svg",
+    "brandColor": "#0D6272",
+    "shortDescription": "后台操作 Windows 应用，保留你的键鼠和前台工作",
+    "developerName": "Cotorsky",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "defaultPrompt": [
+      "检查当前后台窗口有哪些可以安全使用的操作，先不要写入。",
+      "用工作台检查这段代码，不操作我正在使用的编辑器。",
+      "查询媒体会话和可用音量控制，不改变播放状态。"
+    ]
+  }
+}

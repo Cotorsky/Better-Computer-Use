@@ -8,10 +8,14 @@ import secrets
 import threading
 import time
 
-from . import desktop, widgets
+from . import desktop, widgets, listview, editor
 from .policy import denied
+from .wpf_rules import WPF_ACTIONS, valid_wpf
+from .thirdparty_rules import QT_ACTIONS, valid_qt
 
-EXTENDED = {"text.append", "list.select", "control.check", "control.select", "control.invoke"} | widgets.ACTIONS
+ELECTRON_ACTIONS = {"electron.append","electron.scroll"}
+EXTENDED = ({"text.append", "list.select", "control.check", "control.select", "control.invoke"} | QT_ACTIONS | ELECTRON_ACTIONS | WPF_ACTIONS
+            | widgets.ACTIONS | editor.ACTIONS | listview.ACTIONS)
 ACTIONS = {"explorer.refresh", "explorer.select", "scroll.up", "scroll.down"} | EXTENDED
 
 
@@ -92,6 +96,17 @@ def _validate(action, params):
         return False
     if action in widgets.ACTIONS:
         return widgets.valid(action,params)
+    if action in editor.ACTIONS:
+        return editor.valid(action,params)
+    if action in listview.ACTIONS:
+        return listview.valid(action,params)
+    if action in QT_ACTIONS:
+        return valid_qt(action,params)
+    if action in WPF_ACTIONS:
+        return valid_wpf(action,params)
+    if action in ELECTRON_ACTIONS:
+        from .electron_native import valid
+        return valid(action,params)
     if action.startswith("explorer.") and "tab_id" in params:
         if not desktop._integer(params["tab_id"], 1, 0xffffffff):
             return False
@@ -120,10 +135,42 @@ def _validate(action, params):
 
 
 def _dispatch(window, action, params, guard=None):
+    # Several Codex conversations can each have a local server. Do not let
+    # two of them validate/write the same target while another call is busy.
+    from .target_lock import target_lock, TargetLockError
+    try:
+        with target_lock(window.pid):
+            return _dispatch_locked(window, action, params, guard)
+    except TargetLockError as exc:
+        uncertain = guard is not None and exc.code == "TARGET_LOCK_RELEASE_FAILED"
+        return {**denied(exc.code), "outcome_unknown": uncertain}
+
+
+def _dispatch_locked(window, action, params, guard=None):
     if not _background(window):
         return denied("BACKGROUND_REQUIRED")
+    # A caller cannot bypass the chosen application route by feeding a child
+    # handle directly to a generic Edit/ListBox/WM_COMMAND operation.
+    if action in {"scroll.up","scroll.down","text.append","list.select","report.reveal",
+                  "control.check","control.select","control.invoke"}:
+        from .support import family
+        if family(window) != "win32" or window.class_name.startswith("Chrome_WidgetWin_"):
+            return {**denied("USE_APP_SPECIFIC_ROUTE"),"outcome_unknown": False}
     if action in widgets.ACTIONS:
         return widgets.widget_action(window, action, params, guard)
+    if action in editor.ACTIONS:
+        return editor.editor_action(window,action,params,guard)
+    if action in listview.ACTIONS:
+        return listview.reveal(window,params,guard)
+    if action in QT_ACTIONS:
+        from .thirdparty import qt_action
+        return qt_action(window,action,params,guard)
+    if action in WPF_ACTIONS:
+        from .wpf import wpf_action
+        return wpf_action(window,action,params,guard)
+    if action in ELECTRON_ACTIONS:
+        from .electron_native import electron_action
+        return electron_action(window,action,params,guard)
     if action in ("text.append","list.select"):
         from .text import text_action
         return text_action(window.hwnd, window.pid, action.split(".")[1], **params,

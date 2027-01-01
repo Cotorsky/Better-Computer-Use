@@ -1,7 +1,57 @@
 {
-  "version": "0.4.0.dev1",
+  "version": "0.5.0",
   "scope": "test evidence only; no automatic permissions",
   "records": [
+    {
+      "app": "codex",
+      "method": "local_marketplace",
+      "evidence": "temporary_profile_and_real_app_server",
+      "verified": ["plugin_install", "plugin_owned_skill", "33_tools", "single_server", "selective_legacy_restore"],
+      "excluded": ["hot_reload_existing_chat"]
+    },
+    {
+      "app": "winforms",
+      "method": "native EDIT and LISTBOX with RealGetWindowClass",
+      "evidence": "offscreen_managed_readback",
+      "verified": ["unicode_append", "select", "scroll", "preserve_layout"],
+      "excluded": ["arbitrary_wrapper", "password", "overwrite_selection", "application_persistence"]
+    },
+    {
+      "app": "win32_report",
+      "method": "LVM_ENSUREVISIBLE",
+      "evidence": "separate_process_fixture",
+      "verified": ["reveal_index", "preserve_selection"],
+      "excluded": ["owner_draw", "virtual_list", "label_edit"]
+    },
+    {
+      "app": "qt",
+      "method": "CUIAutomation8 with AutoSetFocus disabled",
+      "evidence": "private_desktop_without_receiver",
+      "verified": ["append", "check", "select", "scroll", "independent_readback"],
+      "excluded": ["unregistered_control", "arbitrary_invocation", "mid_document_caret"]
+    },
+    {
+      "app": "wpf",
+      "method": "CUIAutomation8 with AutoSetFocus disabled",
+      "evidence": "private_desktop_without_receiver",
+      "verified": ["empty_fill", "append", "check", "select", "virtualized_scroll", "independent_readback"],
+      "excluded": ["unregistered_control", "arbitrary_invocation", "replace_selection"]
+    },
+    {
+      "app": "electron",
+      "version": "41.0.0",
+      "method": "CUIAutomation8 on a pinned local document",
+      "evidence": "private_desktop_without_receiver",
+      "verified": ["empty_fill", "vertical_scroll", "independent_readback", "reject_unknown_caret"],
+      "excluded": ["toggle", "select", "arbitrary_web_page", "unregistered_control"]
+    },
+    {
+      "app": "notepad++",
+      "method": "Scintilla",
+      "evidence": "temporary_portable_fixture_only",
+      "verified": ["utf8_append", "select", "scroll", "unchanged_file"],
+      "excluded": ["daily_installation", "ordinary_notepad", "save_file"]
+    },
     {
       "app": "excel",
       "method": "DispatchEx",

@@ -108,7 +108,9 @@ def _guard(user, hwnd, pid):
     if _bind(user, "IsIconic", I, P)(hwnd):
         raise WgcError("WINDOW_MINIMIZED")
     affinity = U()
-    if _bind(user, "GetWindowDisplayAffinity", I, P, P)(hwnd, ct.byref(affinity)) and affinity.value:
+    if not _bind(user, "GetWindowDisplayAffinity", I, P, P)(hwnd, ct.byref(affinity)):
+        raise WgcError("CAPTURE_PROTECTION_UNKNOWN")
+    if affinity.value:
         raise WgcError("CAPTURE_PROTECTED")
     rect = wt.RECT()
     if not _bind(user, "GetWindowRect", I, P, P)(hwnd, ct.byref(rect)):

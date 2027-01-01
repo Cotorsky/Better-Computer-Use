@@ -2,6 +2,14 @@
 
 在已经绑定的后台窗口内，`text.append` 把 Unicode 文字追加到现有内容末尾，`list.select` 选中一个列表项。两者均通过目标控件的原生 API 工作，不模拟键盘、鼠标，不使用剪贴板，不申请前台焦点。执行路径不需要截图。
 
+0.5.0 推荐先用 `bcu_window_support` 检查目标，再调用 `bcu_text_preview(binding, text, child_hwnd=...)`。它根据实际控件选择路径，生成原有窗口计划。也可用一个已核准的 `qt_rule`、`wpf_rule`、`electron_rule` 或 `widget` 代替子窗口句柄，不能混用。这些接口不经过拼音组合和候选词，不需要修改 Windows 键盘布局。预演只保留一个有效计划，后续用 `bcu_window_apply` 提交一次。
+
+## Windows Forms 包装控件
+
+已测试 Windows Forms 10 的 TextBox 和 ListBox。只匹配明确的 EDIT、LISTBOX 类名格式，再用 [RealGetWindowClassW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-realgetwindowclassw) 核实底层真实类和顶层窗体后缀。保留原始窗口类、样式、父子链和进程身份，提交时再次检查。排除嵌套下拉输入框、密码和只读输入。RichTextBox、ListView、自绘控件未由这一路径放行。
+
+离屏窗体样本覆盖中文和表情、列表单选、滚动。应用内部的 Text、SelectedIndex 和 TopIndex 参与第二次验证。不能据此推断业务程序会将修改保存到文件或执行后续事件。输入路径参考 [EM_REPLACESEL](https://learn.microsoft.com/en-us/windows/win32/controls/em-replacesel)。
+
 ## 使用方法
 
 1. 先确认目标窗口及内容已获用户授权。MCP 默认关闭这两种操作，未在服务环境变量 `BCU_WINDOW_ACTIONS` 开放对应动作时连预演也会被拒绝。按需使用 `text.append`、`list.select` 或两者的逗号分隔列表。

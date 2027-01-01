@@ -6,7 +6,7 @@ BCU 通过本机的 Core Audio、媒体会话、显示器、输入布局和 WLAN
 
 1. 用 `bcu_system_read("capabilities")` 查看接口和参数。该命令只返回软件支持的动作清单。
 2. 调用对应的读取动作，确认当前设备、应用和可用目标。
-3. 用 `bcu_system_preview` 验证参数。预演不会触发系统调用，也不保证硬件支持。默认不开放写入。
+3. 用 `bcu_system_preview` 验证参数。预演不会修改设备设置。0.5.0 对已授权的 `input.set` 还会读取 Windows 当前的输入模式和已加载布局。处于全局模式时返回 `GLOBAL_LAYOUT_MODE`，不会生成切换计划。只需写入文字时使用 [bcu_text_preview](text.md)，不切换输入法。其余系统动作的预演只验证参数，实际支持情况另用 `bcu_readiness` 检查。
 4. 只有配置了 `BCU_ALLOW_ACTIONS` 的动作才会生成一次性计划。例如值 `volume.set,volume.mute` 只允许这两项。确认用户意图、当前目标及影响后再调用 `bcu_system_apply(plan)`。计划在同一服务进程内有效 60 秒，只能使用一次。计划标识用于防止重复执行，用户授权仍由调用方负责。
 
 给 Codex 的示例请求

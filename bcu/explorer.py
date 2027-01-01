@@ -17,6 +17,15 @@ import sysconfig
 import threading
 import time
 
+if __package__:
+    from . import scroll as _scroll
+else:
+    # The isolated COM worker has no project directory on sys.path.
+    import importlib.util
+    _spec = importlib.util.spec_from_file_location("_bcu_scroll", Path(__file__).with_name("scroll.py"))
+    _scroll = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_scroll)
+
 if sys.platform == "win32":
     if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--worker":
         import site
@@ -157,8 +166,8 @@ def _worker(args):
     return _deny("EXPLORER_HELPER_FAILED", **unknown)
 
 
-class _Guard:
-    """Observe the foreground and fail on changes. Never try to restore focus."""
+class _FixtureObserver:
+    """Legacy strict observer for independent test desktops with no bound window."""
 
     def __init__(self, hwnd):
         self.initial = gui.GetForegroundWindow()
@@ -200,6 +209,173 @@ class _Guard:
     def close(self):
         self.user.UnhookWinEvent(self.min_hook)
         self.user.UnhookWinEvent(self.hook)
+
+
+_MIN_START, _MIN_END, _SHOW = 0x16, 0x17, 0x8002
+_EXPLORER_CLASSES = _scroll._SHELL | {"CabinetWClass", "ExploreWClass", "ShellTabWindowClass"}
+
+
+class _ShellDesktop(_scroll._Desktop):
+    hook_ranges = _scroll._Desktop.hook_ranges + ((_MIN_START, _MIN_END), (_SHOW, _SHOW))
+
+    def top_level(self, hwnd):
+        if not self._visible(hwnd) or self._ancestor(hwnd, 2) != hwnd:
+            return None
+        return self._root_identity(hwnd)
+
+    def hidden_active_root(self, hwnd):
+        # Some hosts keep an invisible foreground HWND between windows.
+        # Recognize that one exact, independently owned baseline for status
+        # reads only. Never add a hidden window to the normal switch set.
+        if (self._visible(hwnd) or self._ancestor(hwnd, 2) != hwnd or
+                self.foreground() != hwnd or self._focus_state(0)[0] != hwnd):
+            return None
+        return self._root_identity(hwnd)
+
+    def _root_identity(self, hwnd):
+        buf = ct.create_unicode_buffer(256)
+        if not self._class(hwnd, buf, len(buf)):
+            raise _scroll._Stop("EVENT_OWNER_UNAVAILABLE")
+        owner = self._ancestor(hwnd, 3)  # GA_ROOTOWNER
+        if not owner:
+            raise _scroll._Stop("EVENT_OWNER_UNAVAILABLE")
+        return self.owner(hwnd), self.owner(owner), buf.value
+
+    def initial_windows(self):
+        # The transient inventory contains no titles, paths, text or file names.
+        known = {}
+
+        def visit(hwnd, _):
+            try:
+                state = self.top_level(hwnd)
+                if state is not None:
+                    known[hwnd] = state
+            except _scroll._Stop:
+                pass  # Never consider an inaccessible or vanished window pre-existing.
+            return True
+
+        gui.EnumWindows(visit, None)
+        return known
+
+    def is_app(self, hwnd):
+        # Ignore non-activating tooltips and child redraws. If such a window
+        # actually becomes foreground, the foreground hook still classifies it.
+        return (self._visible(hwnd) and self._ancestor(hwnd, 2) == hwnd
+                and not self._style(hwnd, -20) & (0x08000000 | 0x80))
+
+
+class _ShellMonitor(_scroll._FocusMonitor):
+    """Only allow switches between already-visible, unrelated non-Shell windows."""
+
+    def _begin(self):
+        self.stats.update(minimize_events=0, shown_window_events=0, hidden_foreground=False)
+        self.minimized = bool(self.d._minimized(self.child))
+        self.known = self.d.initial_windows()
+        super()._begin()
+        self.hidden = None
+        if self.start not in self.known and hasattr(self.d, "hidden_active_root"):
+            self.hidden = self.d.hidden_active_root(self.start)
+            self.stats["hidden_foreground"] = self.hidden is not None
+        self._independent(self.start)
+
+    def _independent(self, hwnd):
+        if self.hidden is not None:
+            if hwnd != self.start or self.d.hidden_active_root(hwnd) != self.hidden:
+                raise _scroll._Stop("FOREGROUND_CHANGED")
+            state = self.hidden
+        else:
+            state = self.d.top_level(hwnd)
+        if not state:
+            raise _scroll._Stop("EVENT_OWNER_UNAVAILABLE")
+        (_, pid), (_, owner), kind = state
+        if self.pid in (pid, owner) or kind in _EXPLORER_CLASSES:
+            raise _scroll._Stop("SHELL_WINDOW_ACTIVATED")
+        if self.hidden is None and self.known.get(hwnd) != state:
+            raise _scroll._Stop("NEW_OR_REPLACED_WINDOW")
+
+    def notify(self, event, hwnd, object_id, child_id, thread):
+        try:
+            if event in (_MIN_START, _MIN_END):
+                if hwnd == self.child:
+                    self.stats["minimize_events"] += 1
+                    self._block("MINIMIZED_STATE_CHANGED")
+                elif not hwnd:
+                    self._block("EVENT_OWNER_UNAVAILABLE")
+                return
+            if event == _SHOW:
+                if self.d.write_attempted and object_id == 0 and child_id == 0:
+                    if not hwnd:
+                        raise _scroll._Stop("EVENT_OWNER_UNAVAILABLE")
+                    if self.d.is_app(hwnd):
+                        self.stats["shown_window_events"] += 1
+                        if hwnd != self.child:
+                            self._independent(hwnd)
+                return
+            super().notify(event, hwnd, object_id, child_id, thread)
+            if event == _scroll._FOREGROUND and hwnd:
+                self._independent(hwnd)
+        except _scroll._Stop as exc:
+            self._block(str(exc))
+        except Exception:
+            self._block("EVENT_OWNER_UNAVAILABLE")
+
+    def sample(self):
+        super().sample()
+        self._independent(self._last_fg)
+        if bool(self.d._minimized(self.child)) != self.minimized:
+            raise _scroll._Stop("MINIMIZED_STATE_CHANGED")
+
+
+class _Guard(_FixtureObserver):
+    """Monitor a real bound target, or a passive observer for a private test desktop."""
+
+    def __init__(self, hwnd, pid=None):
+        self.hwnd = hwnd
+        self.attempted = False
+        if not hwnd:
+            super().__init__(hwnd)
+            return
+        self.d = _ShellDesktop()
+        try:
+            actual = self.d.owner(hwnd)[1]
+            if actual != pid:
+                raise _Refused("EXPLORER_TARGET_MISMATCH")
+            self.monitor = _ShellMonitor(self.d, pid, hwnd)
+            self.d.concurrency = self.monitor.stats
+            self.context = self.monitor.running()
+            self.context.__enter__()
+        except _scroll._Stop as exc:
+            raise _Refused(str(exc)) from None
+
+    def check(self):
+        if not self.hwnd:
+            return super().check()
+        gui.PumpWaitingMessages()
+        try:
+            self.monitor.check()
+        except _scroll._Stop as exc:
+            raise _Refused(str(exc)) from None
+
+    def require_visible_foreground(self):
+        if self.hwnd and self.monitor.stats["hidden_foreground"]:
+            raise _Refused("HIDDEN_FOREGROUND_READ_ONLY")
+
+    def before_write(self):
+        self.check()
+        self.require_visible_foreground()
+        self.attempted = self.d.write_attempted = True
+
+    def report(self):
+        return {"foreground_changes_seen": self.d.foreground_changes,
+                "focus_changes_seen": self.d.focus_changes, **_scroll._event_report(self.d)}
+
+    def close(self):
+        if not self.hwnd:
+            return super().close()
+        try:
+            self.context.__exit__(None, None, None)
+        except _scroll._Stop as exc:
+            raise _Refused(str(exc)) from None
 
 
 @dataclass(frozen=True)
@@ -428,6 +604,8 @@ def _execute(args, observe, guard):
         info = state.public()
         if action == "status":
             return {"ok": True, "action": action, **info}
+        if isinstance(guard, _Guard):
+            guard.require_visible_foreground()
         _check_action(state, action)
         fingerprint = state.digest(args["key"])
         if not args["apply"]:
@@ -442,6 +620,9 @@ def _execute(args, observe, guard):
         guard.check()
         if current.same_item:
             return {"ok": True, "action": action, "outcome": "already_selected", **info}
+        # Private test hosts supply only check(). Real guards also start watching
+        # for newly shown application windows before the one permitted COM call.
+        getattr(guard, "before_write", guard.check)()
         attempted = True
         if action == "refresh":
             current.view.Refresh()
@@ -474,33 +655,33 @@ def _main(args):
     guard = None
     try:
         hwnd, pid = args["hwnd"], args["pid"]
-        guard = _Guard(hwnd)
-        host = _native(hwnd, pid)
-        if args["action"] != "tabs":
-            host.target(args["tab_id"])
-        # CLSID_Shell in-process only. Never request a new Explorer window.
-        app = Dispatch(pythoncom.CoCreateInstance(
-            "{13709620-C279-11CE-A49E-444553540000}", None,
-            pythoncom.CLSCTX_INPROC_SERVER, pythoncom.IID_IDispatch,
-        ))
-        if args["action"] == "tabs":
-            result = _catalog(app, host, args["folder"])
+        guard = _Guard(hwnd, pid)
+        try:
+            host = _native(hwnd, pid)
+            if args["action"] != "tabs":
+                host.target(args["tab_id"])
+            # CLSID_Shell in-process only. Never request a new Explorer window.
+            app = Dispatch(pythoncom.CoCreateInstance(
+                "{13709620-C279-11CE-A49E-444553540000}", None,
+                pythoncom.CLSCTX_INPROC_SERVER, pythoncom.IID_IDispatch,
+            ))
+            if args["action"] == "tabs":
+                result = _catalog(app, host, args["folder"])
+            else:
+                result = _execute(args, lambda: _read(
+                    app, hwnd, pid, args["item"], args["tab_id"]
+                ), guard)
             guard.check()
-        else:
-            result = _execute(args, lambda: _read(
-                app, hwnd, pid, args["item"], args["tab_id"]
-            ), guard)
-        return {**result, "foreground_changes_seen": guard.changes}
+        finally:
+            guard.close()
+        return {**result, **guard.report()}
     except _Refused as exc:
         if guard is not None:
-            gui.PumpWaitingMessages()
-            return _deny(str(exc), outcome="not_applied", foreground_changes_seen=guard.changes)
+            return _deny(str(exc), outcome="unknown" if guard.attempted else "not_applied",
+                         **guard.report())
         return _deny(str(exc), outcome="not_applied")
     except Exception:
         return _deny("EXPLORER_UNAVAILABLE", outcome="unknown" if args.get("apply") else "not_applied")
-    finally:
-        if guard:
-            guard.close()
 
 
 if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "--worker":

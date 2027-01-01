@@ -98,6 +98,9 @@ def system_action(action: str, params: dict, apply: bool = False) -> dict:
                    "note": "Validated syntax only; no API invoked or hardware probed."}
         if action == "wifi.connect":
             preview["warning"] = "May interrupt remote access. Require allow_disconnect=true."
+        elif action == "input.set":
+            preview["note"] = ("Layout only. Windows global mode blocks per-window changes. "
+                               "For Unicode content prefer bcu_text_preview, which never switches layouts.")
         return preview
     if action == "wifi.connect" and not params.get("allow_disconnect"):
         return {**response, "ok": False, "mode": "rejected", "error": "disconnect_risk",

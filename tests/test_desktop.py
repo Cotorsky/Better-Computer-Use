@@ -170,6 +170,7 @@ class DesktopTests(unittest.TestCase):
             run.assert_called_once()
             self.assertEqual(run.call_args.kwargs["timeout"], 0.25)
             self.assertEqual(run.call_args.args[0][-1], "capture")
+            self.assertEqual(run.call_args.args[0][:3], [sys._base_executable,"-I","-S"])
             self.assertNotIn(token.encode(), run.call_args.kwargs["input"])
 
     def test_abnormal_worker_output_is_not_exposed(self):
@@ -203,6 +204,18 @@ class DesktopTests(unittest.TestCase):
     def test_busy_worker_returns_without_capture(self):
         with patch.object(desktop, "_CAPTURES", desktop.threading.BoundedSemaphore(0)):
             self.assertError(desktop.snapshot(self.bind()), "CAPTURE_BUSY")
+
+    def test_no_desktop_or_credential_target_with_either_backend(self):
+        with patch("bcu.wgc.capture_window") as grab, patch.object(desktop,"_run_worker") as other:
+            for target in (replace(self.target,class_name="#32769"),replace(self.target,class_name="WorkerW"),
+                           replace(self.target,executable="CredentialUIBroker.exe"),
+                           replace(self.target,executable="KeePassXC.exe")):
+                self.identity.return_value=target
+                key=self.bind()
+                for backend in ("printwindow","wgc"):
+                    self.assertError(desktop.snapshot(key,backend=backend),"CAPTURE_PROTECTED")
+            grab.assert_not_called()
+            other.assert_not_called()
 
 
 @unittest.skipUnless(

@@ -11,6 +11,7 @@ from ctypes import wintypes as wt
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import threading
@@ -20,6 +21,7 @@ import time
 _RICH_EDIT = {"RichEdit20W", "RICHEDIT50W"}
 _EDIT_CLASSES = {"Edit", *_RICH_EDIT}
 _USER_CLASSES = {"ListBox", *_EDIT_CLASSES}
+_FORMS_CLASS = re.compile(r"WindowsForms10\.(EDIT|LISTBOX)\.app\.0\.[0-9a-f]{1,16}_r[0-9]{1,4}_ad[0-9]{1,4}")
 _SHELL = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "#32769"}
 _LOCK = threading.Lock()
 
@@ -62,6 +64,21 @@ def _validate(hwnd, pid, child_hwnd, action, lines, apply, expected):
         raise _Stop("SCROLL_PREVIEW_REQUIRED")
 
 
+def _class_hint(name):
+    """Classify only known framework wrappers. This is not the write-time check."""
+    wrapped = _FORMS_CLASS.fullmatch(name)
+    if not wrapped:
+        return name
+    return "Edit" if wrapped[1] == "EDIT" else "ListBox"
+
+
+def _canonical_class(name, real):
+    hint = _class_hint(name)
+    if hint != name and real != hint:
+        raise _Stop("UNVERIFIED_FORMS_CLASS")
+    return hint
+
+
 def _validate_class(name, real, style, *, multiline=True):
     if name not in _USER_CLASSES or real != name:
         raise _Stop("UNSUPPORTED_CONTROL")
@@ -85,6 +102,7 @@ class _Desktop:
     """One disposable worker thread. No GUI thread attachment or activation."""
 
     validate_control = staticmethod(_validate_class)
+    hook_ranges = ((_FOREGROUND, _FOREGROUND), (_FOCUS, _FOCUS))
 
     def __init__(self):
         self.user = u = ct.WinDLL("user32", use_last_error=True)
@@ -112,6 +130,8 @@ class _Desktop:
         self.foreground_events = {"same":0,"other":0,"target":0,"unavailable":0}
         self.expected_list_item = None
         self.write_attempted = False
+        self.strict_after_invoke = False
+        self.concurrency = None
 
     def owner(self, hwnd):
         pid = _U()
@@ -143,7 +163,7 @@ class _Desktop:
                 real = ct.create_unicode_buffer(256)
                 if not self._real(node, real, len(real)):
                     raise _Stop("CONTROL_MISMATCH")
-                self.validate_control(name.value, real.value, style)
+                self.validate_control(_canonical_class(name.value, real.value), real.value, style)
             chain.append([node, tid, name.value, self._id(node), style])
             node = self._parent(node)
         else:
@@ -151,7 +171,14 @@ class _Desktop:
         rect = wt.RECT()
         if not self._rect(child, ct.byref(rect)) or rect.right <= rect.left or rect.bottom <= rect.top:
             raise _Stop("CONTROL_UNAVAILABLE")
-        return {"pid": pid, "chain": chain, "class_name": chain[0][2],
+        canonical = _class_hint(chain[0][2])
+        if canonical != chain[0][2]:
+            suffix = chain[0][2].split(".app.", 1)[1]
+            if (not chain[-1][2].startswith("WindowsForms10.Window.")
+                    or not chain[-1][2].endswith(".app."+suffix)
+                    or any(row[2].startswith("WindowsForms10.COMBOBOX.") for row in chain[1:])):
+                raise _Stop("UNVERIFIED_FORMS_OWNER")
+        return {"pid": pid, "chain": chain, "class_name": canonical,
                 "rect": [rect.left, rect.top, rect.right, rect.bottom]}
 
     def _focus_state(self, tid):
@@ -185,56 +212,37 @@ class _Desktop:
 
     @contextmanager
     def watch(self, pid, child):
+        monitor = _FocusMonitor(self, pid, child)
+        self.concurrency = monitor.stats
+        with monitor.running():
+            yield monitor.check
+
+    @contextmanager
+    def hooks(self, notify):
+        """Both hooks and their message queue live on a dedicated worker thread."""
         callback = ct.WINFUNCTYPE(None, _P, _U, _P, _I, _I, _U, _U)
         watch = _bind(self.user, "SetWinEventHook", _P, _U, _U, _P, callback, _U, _U, _U)
         unwatch = _bind(self.user, "UnhookWinEvent", _I, _P)
 
         @callback
         def changed(hook, event, hwnd, object_id, child_id, thread, timestamp):
-            try:
-                if event == _FOREGROUND:
-                    kind = ("same" if hwnd==start else "unavailable" if not hwnd
-                            else "target" if self.owner(hwnd)[1] == pid else "other")
-                    self.foreground_events[kind] += 1
-                    if kind=="same" and self.foreground()==start:
-                        return
-                if event == _FOCUS and len(hooks)>1 and hook == hooks[1]:
-                    self._source_event(hwnd, object_id, child_id, start, user_focus)
-                else:
-                    self._event(event, hwnd, object_id, child_id)
-            except Exception:
-                self.focus_changes += 1
+            notify(event, hwnd, object_id, child_id, thread)
 
         hooks = []
         try:
-            start = self.background_only(pid)
-            source_pid = self.owner(start)[1]
-            tid, owner = self.owner(child)
-            if owner != pid:
-                raise _Stop("TARGET_MISMATCH")
-            user_focus, background_focus = self._focus_state(0), self._focus_state(tid)
-            # Observe all foreground transitions, but only focus events from the
-            # original foreground and target processes. Unrelated apps can issue
-            # accessibility notifications even while completely in the background.
-            for event, process in ((_FOREGROUND, 0), (_FOCUS, source_pid), (_FOCUS, pid)):
-                hook = watch(event, event, None, changed, process, 0, 0)
+            # Watch all processes so focus notifications after an external app
+            # switch remain attributable. No thread injection or input hooks.
+            for first, last in self.hook_ranges:
+                hook = watch(first, last, None, changed, 0, 0, 0)
                 if not hook:
                     raise _Stop("FOCUS_MONITOR_UNAVAILABLE")
                 hooks.append(hook)
 
-            def check():
-                # PeekMessage delivers out-of-context events on this worker thread.
+            def pump():
                 message = wt.MSG()
                 self._peek(ct.byref(message), None, 0x8000, 0xffff, 0)
-                if self.foreground_changes or self.foreground() != start:
-                    raise _Stop("FOREGROUND_CHANGED")
-                if (self.focus_changes or self._focus_state(0) != user_focus
-                        or self._focus_state(tid) != background_focus):
-                    raise _Stop("FOCUS_CHANGED")
 
-            check()
-            yield check
-            check()
+            yield pump
         finally:
             for hook in hooks:
                 unwatch(hook)
@@ -301,6 +309,223 @@ class _Desktop:
                 raise _Stop("SCROLL_REJECTED")
         elif not self._number(child, _EM_SCROLL, 0, target - before):
             raise _Stop("SCROLL_REJECTED")
+
+
+def _event_report(desktop):
+    """Public aggregate only. Do not expose other apps' IDs, titles or event traces."""
+    stats = getattr(desktop, "concurrency", None)
+    return {"concurrency": dict(stats)} if isinstance(stats, dict) else {}
+
+
+def _event_thread_pid(tid):
+    # Accessibility providers can notify from a thread other than the HWND owner.
+    # Only resolve its process. A missing or inaccessible thread is not evidence
+    # that an event was independent of the target.
+    kernel = ct.WinDLL("kernel32", use_last_error=True)
+    handle = _bind(kernel, "OpenThread", _P, _U, _I, _U)(0x0800, 0, tid)
+    if not handle:
+        raise _Stop("EVENT_OWNER_UNAVAILABLE")
+    try:
+        pid = _bind(kernel, "GetProcessIdOfThread", _U, _P)(handle)
+        if not pid:
+            raise _Stop("EVENT_OWNER_UNAVAILABLE")
+        return pid
+    finally:
+        _bind(kernel, "CloseHandle", _I, _P)(handle)
+
+
+class _FocusMonitor:
+    """Classify foreground/focus changes by owner, with an irreversible stop latch.
+
+    A consumer may be blocked in a UIA or Win32 call. Its own PeekMessage calls
+    would be too late to resolve a short-lived window, so a separate thread owns
+    both out-of-context WinEvent hooks and polls the relevant GUI thread state.
+    """
+
+    def __init__(self, desktop, pid, child):
+        self.d, self.pid, self.child = desktop, pid, child
+        self.stats = {
+            "external_foreground_events": 0, "external_focus_events": 0,
+            "target_foreground_events": 0, "target_focus_events": 0,
+            "unknown_events": 0, "list_item_events": 0,
+            "external_foreground_switches": 0, "external_focus_changes": 0,
+            "target_thread_changes": 0, "events_seen": 0, "samples": 0, "blocked_by": None,
+        }
+        self._cv = threading.Condition()
+        self._wakeup = threading.Event()
+        self._requested = self._checked = 0
+        self._stopping = self._closed = False
+
+    def _block(self, reason):
+        with self._cv:
+            if not self.stats["blocked_by"]:
+                self.stats["blocked_by"] = reason
+            self._cv.notify_all()
+
+    def _begin(self):
+        d = self.d
+        self.start = self._last_fg = self._event_fg = d.background_only(self.pid)
+        self.root = d._ancestor(self.child, 2)
+        if not self.root:
+            raise _Stop("TARGET_MISMATCH")
+        self.windows = {hwnd: d.owner(hwnd) for hwnd in {self.child, self.root}}
+        if any(pid != self.pid for _, pid in self.windows.values()):
+            raise _Stop("TARGET_MISMATCH")
+        self.threads = {tid: d._focus_state(tid) for tid, _ in self.windows.values()}
+        self.user_focus = d._focus_state(0)
+        self._check_external(self.user_focus)
+
+    def _belongs_to_target(self, hwnd, pid):
+        # A helper process can host an owned dialog for the target. Verify the
+        # ultimate owner as well as the process that created this specific HWND.
+        if pid == self.pid:
+            return True
+        root_owner = self.d._ancestor(hwnd, 3)  # GA_ROOTOWNER
+        if not root_owner:
+            raise _Stop("EVENT_OWNER_UNAVAILABLE")
+        return root_owner != hwnd and self.d.owner(root_owner)[1] == self.pid
+
+    def _check_external(self, handles):
+        # A null hwndFocus is legitimate, e.g. while the user is using a menu.
+        # Any non-null active/focused window must have a known external owner.
+        for hwnd in set(handles) - {None, 0}:
+            if self._belongs_to_target(hwnd, self.d.owner(hwnd)[1]):
+                raise _Stop("TARGET_FOCUS_CHANGED")
+
+    def _ambiguous_after_invoke(self):
+        # A verified refresh button still runs an application callback. A
+        # different app opening in response is indistinguishable from Alt+Tab.
+        if self.d.strict_after_invoke and self.d.write_attempted:
+            self._block("INVOKE_ACTIVATION_UNCERTAIN")
+
+    def notify(self, event, hwnd, object_id, child_id, thread):
+        """Never propagate an exception through a ctypes callback."""
+        d = self.d
+        self.stats["events_seen"] += 1
+        try:
+            if not hwnd or not thread:
+                raise _Stop("EVENT_OWNER_UNAVAILABLE")
+            tid, owner = d.owner(hwnd)
+            if thread != tid and _event_thread_pid(thread) != owner:
+                raise _Stop("EVENT_OWNER_UNAVAILABLE")
+            target = self._belongs_to_target(hwnd, owner)
+            if event == _FOREGROUND:
+                kind = "target" if target else "same" if hwnd == self.start else "other"
+                d.foreground_events[kind] += 1
+                if hwnd != self._event_fg:
+                    d._event(event, hwnd, object_id, child_id)
+                    self._event_fg = hwnd
+                if target:
+                    self.stats["target_foreground_events"] += 1
+                    self._block("TARGET_IN_FOREGROUND")
+                else:
+                    self.stats["external_foreground_events"] += 1
+                    if hwnd != self._last_fg:
+                        self._ambiguous_after_invoke()
+            elif event == _FOCUS and target:
+                previous = d.list_item_focus_events
+                d._event(event, hwnd, object_id, child_id)
+                if previous != d.list_item_focus_events:
+                    self.stats["list_item_events"] += 1
+                else:
+                    self.stats["target_focus_events"] += 1
+                    self._block("TARGET_FOCUS_CHANGED")
+            elif event == _FOCUS:
+                d._source_event(hwnd, object_id, child_id, self._last_fg, self.user_focus)
+                self.stats["external_focus_events"] += 1
+            else:
+                raise _Stop("EVENT_OWNER_UNAVAILABLE")
+        except Exception:
+            self.stats["unknown_events"] += 1
+            if event == _FOREGROUND:
+                d.foreground_events["unavailable"] += 1
+                d.foreground_changes += 1
+            else:
+                d.focus_changes += 1
+            self._block("EVENT_OWNER_UNAVAILABLE")
+
+    def sample(self):
+        d = self.d
+        current = d.background_only(self.pid)
+        if self._belongs_to_target(current, d.owner(current)[1]):
+            raise _Stop("TARGET_IN_FOREGROUND")
+        active = d._focus_state(0)
+        self._check_external(active)
+        if current != self._last_fg:
+            self.stats["external_foreground_switches"] += 1
+            self._ambiguous_after_invoke()
+        if active != self.user_focus:
+            self.stats["external_focus_changes"] += 1
+        self._last_fg, self.user_focus = current, active
+        if d._ancestor(self.child, 2) != self.root or any(
+                d.owner(h) != identity for h, identity in self.windows.items()):
+            raise _Stop("TARGET_CHANGED")
+        for tid, initial in self.threads.items():
+            if d._focus_state(tid) != initial:
+                self.stats["target_thread_changes"] += 1
+                raise _Stop("TARGET_FOCUS_CHANGED")
+        self.stats["samples"] += 1
+
+    def _run(self):
+        try:
+            with self.d.hooks(self.notify) as pump:
+                self._begin()
+                while True:
+                    with self._cv:
+                        requested, stopping = self._requested, self._stopping
+                        self._wakeup.clear()
+                    pump()
+                    self.sample()
+                    pump()
+                    with self._cv:
+                        self._checked = requested
+                        self._cv.notify_all()
+                    if stopping:
+                        break
+                    self._wakeup.wait(.01)
+        except _Stop as exc:
+            self._block(str(exc))
+        except Exception:
+            self._block("FOCUS_MONITOR_UNAVAILABLE")
+        finally:
+            with self._cv:
+                self._closed = True
+                self._cv.notify_all()
+
+    def check(self):
+        """Require a fresh event drain and fresh snapshots before proceeding."""
+        with self._cv:
+            self._requested += 1
+            generation = self._requested
+            self._wakeup.set()
+            completed = self._cv.wait_for(
+                lambda: self.stats["blocked_by"] or self._closed or self._checked >= generation, .75)
+            if self.stats["blocked_by"]:
+                raise _Stop(self.stats["blocked_by"])
+            if not completed or self._closed:
+                self._block("FOCUS_MONITOR_UNAVAILABLE")
+                raise _Stop("FOCUS_MONITOR_UNAVAILABLE")
+
+    @contextmanager
+    def running(self):
+        monitor = threading.Thread(target=self._run, name="BCU-focus-watch", daemon=True)
+        try:
+            monitor.start()
+        except RuntimeError:
+            raise _Stop("FOCUS_MONITOR_UNAVAILABLE") from None
+        try:
+            self.check()
+            yield
+            self.check()
+        finally:
+            with self._cv:
+                self._stopping = True
+                self._wakeup.set()
+            monitor.join(timeout=.75)
+            if monitor.is_alive():
+                self._block("FOCUS_MONITOR_UNAVAILABLE")
+        if self.stats["blocked_by"]:
+            raise _Stop(self.stats["blocked_by"])
 
 
 def _process_birth(pid):
@@ -378,7 +603,7 @@ def _worker(hwnd, pid, child, action, lines, apply, expected):
         result = _execute(desktop, hwnd, pid, child, action, lines, apply, expected)
     except _Stop as exc:
         result = {"ok": False, "error": str(exc), "outcome_unknown": desktop.write_attempted}
-    return {**result, "foreground_changes_seen": desktop.foreground_changes,
+    return {**result, **_event_report(desktop), "foreground_changes_seen": desktop.foreground_changes,
             "focus_changes_seen": desktop.focus_changes, "write_attempted": desktop.write_attempted}
 
 
@@ -501,7 +726,9 @@ def _sample_window(mode="fixture"):
         dispatch = _bind(user, "DispatchMessageW", wt.LPARAM, _P)
         redraw = _bind(user, "RedrawWindow", _I, _P, _P, _P, _U)
         next_redraw = 0
-        deadline = time.monotonic() + 25
+        # Closing the owner pipe ends the fixture immediately. The outer cap
+        # also lets the synthetic multi-round workload finish on slower PCs.
+        deadline = time.monotonic() + (150 if text else 25)
         while not stop.is_set() and time.monotonic() < deadline:
             while pump(ct.byref(msg), None, 0, 0, 1):
                 dispatch(ct.byref(msg))
@@ -546,9 +773,8 @@ def self_test():
     focus_changes = 0
     results = {}
     try:
-        with _fixture("rich-fixture") as sample:
-            if initial != desktop_state.foreground():
-                raise _Stop("FOREGROUND_CHANGED")
+        with _fixture("rich-fixture") as sample, desktop_state.watch(
+                sample["pid"], sample["hwnd"]) as observe:
             attached = desktop.bind_window(sample["hwnd"], sample["pid"])
             if not attached["ok"]:
                 return attached
@@ -564,6 +790,7 @@ def self_test():
                         raise _Stop("SAMPLE_CONTROL_MISMATCH")
                     positions = []
                     for direction in ("down", "up"):
+                        observe()
                         def invoke(window, **options):
                             return scroll_window(window.hwnd, window.pid, controls[0],
                                                  direction, 5, **options)
@@ -585,12 +812,13 @@ def self_test():
                     results[name] = positions
             finally:
                 desktop.release_window(token)
-        if desktop_state.foreground() != initial:
-            raise _Stop("FOREGROUND_CHANGED")
-        return {"ok": True, "positions": results, "foreground_changes_seen": changes,
-                "focus_changes_seen": focus_changes, "separate_process": True}
+        return {"ok": True, "positions": results, **_event_report(desktop_state),
+                "foreground_changes_seen": desktop_state.foreground_changes,
+                "focus_changes_seen": desktop_state.focus_changes, "separate_process": True,
+                "worker_events": {"foreground": changes, "focus": focus_changes},
+                "same_foreground_at_end": desktop_state.foreground() == initial}
     except _Stop as exc:
-        return {"ok": False, "error": str(exc)}
+        return {"ok": False, "error": str(exc), **_event_report(desktop_state)}
 
 
 if __name__ == "__main__":

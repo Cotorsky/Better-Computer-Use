@@ -4,6 +4,8 @@
 
 ## 适用范围
 
+0.5.0 也识别已验证的 [Windows Forms 包装类](text.md)。若需求是让报表的某一行可见，使用 `report.reveal`，以 `child_hwnd` 和从零开始的 `index` 定位标准报表模式的 SysListView32。先记录项目数、顶部行、单页行数和至多 32 个已有选择，提交前复查，再通过 [LVM_ENSUREVISIBLE](https://learn.microsoft.com/en-us/windows/win32/controls/lvm-ensurevisible) 滚动。执行后复查目标可见且保留选中项，不选择该行。不支持虚拟列表、自绘报表、正在编辑标签或身份不明的窗口。
+
 | 子控件 | 读取位置 | 执行方式 |
 | --- | --- | --- |
 | 单列标准 `ListBox` | [LB_GETTOPINDEX](https://learn.microsoft.com/en-us/windows/win32/controls/lb-gettopindex) | [LB_SETTOPINDEX](https://learn.microsoft.com/en-us/windows/win32/controls/lb-settopindex) 指定首个可见项 |

@@ -8,15 +8,27 @@ from ._vscode import vscode_snapshot
 __all__ = ["app_route", "comfy_json", "vscode_snapshot"]
 
 _ROUTES = {
+    "wpf": {
+        "mode":"verified_uia", "interface":"WPF native UIA",
+        "probe":["bcu_wpf_capabilities"], "verify":["verified","foreground_changes_seen"],
+        "steps":["仅处理命中规则的标准 TextBox、CheckBox、单选 ListBox 和列表滚动。窗口标识改变需要重新核对。"],
+    },
+    "notepad++": {
+        "mode":"bound_window",
+        "interface":"Notepad++ / Scintilla",
+        "probe":["bcu_inspect_controls","bcu_editor_status"],
+        "verify":["verified","before","after"],
+        "steps":["只操作通过路径验证的单个 UTF-8 编辑区。仅在应用已安装且可信时启用。文本追加不切换输入法。"],
+    },
     "qt": {
-        "mode": "opt_in_provider", "interface": "PySide6 QtProvider",
-        "probe": ["bcu_control_capabilities"], "verify": ["verified","foreground_changes_seen"],
-        "steps": ["仅使用应用主动注册的 Qt 控件。不要对未适配的 Qt 窗口直接执行 UIA SetValue。"],
+        "mode": "verified_uia_or_provider", "interface": "Qt UIA / PySide6 QtProvider",
+        "probe": ["bcu_qt_capabilities"], "verify": ["verified","foreground_changes_seen"],
+        "steps": ["原生 UIA 只使用关闭自动聚焦且命中精确规则的控件。一般按钮仍需应用侧主动接入。"],
     },
     "electron": {
-        "mode": "opt_in_provider", "interface": "Electron local page provider",
-        "probe": ["bcu_control_capabilities"], "verify": ["verified","foreground_changes_seen"],
-        "steps": ["仅对预先适配的本地页面操作，按组件名绑定，不向其他应用注入脚本。"],
+        "mode": "verified_uia_or_provider", "interface": "Electron native UIA / local provider",
+        "probe": ["bcu_electron_capabilities"], "verify": ["verified","foreground_changes_seen"],
+        "steps": ["仅处理可核实的本地页面。原生 UIA 需精确规则，其他操作需应用主动登记，不注入脚本。"],
     },
     "explorer": {
         "mode": "bound_window",
@@ -122,6 +134,7 @@ _ROUTES = {
 
 _ALIASES = {
     "afterfx": "after_effects", "explorer": "explorer", "资源管理器": "explorer", "pyside6":"qt",
+    "notepadplusplus":"notepad++","npp":"notepad++",
     "文件资源管理器": "explorer", "chrome": "browser",
     "ae": "after_effects", "aftereffects": "after_effects", "adobeaftereffects": "after_effects",
     "ps": "photoshop", "adobephotoshop": "photoshop",

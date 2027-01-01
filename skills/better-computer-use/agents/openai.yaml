@@ -1,4 +1,4 @@
 interface:
   display_name: "Better Computer Use"
-  short_description: "Control Windows apps in the background without global input"
-  default_prompt: "Use $better-computer-use to inspect the target and choose a background method."
+  short_description: "用应用接口和受限控件操作 Windows 后台窗口，保留你的键鼠和前台工作"
+  default_prompt: "使用 $better-computer-use 检查指定窗口，优先选用无需前台焦点的接口，先报告可用操作。"

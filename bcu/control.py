@@ -15,7 +15,7 @@ if __name__ == "__main__" and not __package__:
 
 from . import control_rules as rules
 from .control_native import NativeControls
-from .scroll import _Stop
+from .scroll import _Stop, _event_report
 
 _GATE = threading.Lock()
 
@@ -152,6 +152,9 @@ def _execute(d, hwnd, pid, action, child, apply, expected, checked, index):
             unchanged()
             check()
             d.background_only(pid)
+            # A refresh handler can launch an external application. Treat a
+            # foreground transition after dispatch as an uncertain outcome.
+            d.strict_after_invoke = action == "control.invoke"
             d.apply_one(root, info, requested)
             # No retry or compensating action even if the program is unresponsive.
             for _ in range(10):
@@ -189,7 +192,8 @@ def _worker(mode, args):
             raise _Stop("INVALID_ARGUMENT")
     except _Stop as exc:
         result = {"ok": False, "error": str(exc), "outcome_unknown": d.write_attempted}
-    return {**result, "write_attempted": d.write_attempted, "focus_changes_seen": d.focus_changes,
+    return {**result, **_event_report(d), "write_attempted": d.write_attempted,
+            "focus_changes_seen": d.focus_changes,
             "source_accessibility_events": d.source_accessibility_events,
             "foreground_events": d.foreground_events,
             "foreground_changes_seen": d.foreground_changes}

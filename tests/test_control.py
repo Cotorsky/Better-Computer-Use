@@ -200,6 +200,7 @@ class GuardTests(unittest.TestCase):
         guard = self.call()["guard"]
         result = self.call(guard)
         self.assertTrue(result["verified"])
+        self.assertTrue(self.model.strict_after_invoke)
         self.assertEqual(result["after"], 1)
         self.assertEqual(self.call(guard)["error"], "CONTROL_PREVIEW_STALE")
         self.assertEqual(self.model.writes, 1)
@@ -234,8 +235,9 @@ class GuardTests(unittest.TestCase):
 class RealControls(unittest.TestCase):
     def test_real_controls_and_negative_paths(self):
         import win32gui
-        initial = win32gui.GetForegroundWindow()
-        with fixture() as sample:
+        from bcu.scroll import _Desktop
+        observer = _Desktop()
+        with fixture() as sample, observer.watch(sample["pid"], sample["hwnd"]) as check:
             w, pid, ids = sample["hwnd"], sample["pid"], sample["ids"]
             result = control.inspect_capabilities(w, pid)
             self.assertTrue(result["ok"], result)
@@ -256,7 +258,14 @@ class RealControls(unittest.TestCase):
                 self.assertTrue(changed["ok"], changed)
                 self.assertTrue(changed["verified"])
                 self.assertEqual(changed["after"], after)
-                self.assertEqual(changed["focus_changes_seen"] + changed["foreground_changes_seen"], 0)
+                stats = changed["concurrency"]
+                self.assertIsNone(stats["blocked_by"])
+                self.assertEqual(stats["target_foreground_events"], 0)
+                self.assertEqual(stats["target_focus_events"], 0)
+                self.assertEqual(stats["target_thread_changes"], 0)
+                self.assertEqual(stats["unknown_events"], 0)
+                self.assertLessEqual(changed["foreground_changes_seen"], stats["external_foreground_events"])
+                self.assertLessEqual(changed["focus_changes_seen"], stats["external_focus_events"])
             self.assertEqual(win32gui.GetWindowText(ids[104]), "1")
             for cid, action, params, reason in (
                 (105, "control.invoke", {}, "BUTTON_NOT_ALLOWED"),
@@ -269,4 +278,8 @@ class RealControls(unittest.TestCase):
                 self.assertEqual(denied.get("error"), reason, denied)
                 self.assertFalse(denied["write_attempted"])
             self.assertEqual(win32gui.GetWindowText(ids[104]), "1")
-        self.assertEqual(initial, win32gui.GetForegroundWindow())
+            check()
+        self.assertIsNone(observer.concurrency["blocked_by"])
+        self.assertEqual(observer.concurrency["target_thread_changes"], 0)
+        self.assertEqual(observer.concurrency["target_foreground_events"], 0)
+        self.assertEqual(observer.concurrency["target_focus_events"], 0)
