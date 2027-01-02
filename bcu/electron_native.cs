@@ -8,16 +8,22 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Runtime.InteropServices;
 namespace ElectronNative {
+    // IUIAutomationEventHandler. Ignore the sender pointer and event payload.
+    [ComVisible(true), Guid("146c3c17-f12e-4e22-8c27-f894b9b79c69"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface ITextNotice { void Notify(IntPtr sender,int eventId); }
     [ComImport, Guid("E22AD333-B25F-460C-83D0-0581107395C9")] class CUIAutomation8 {}
     [ComImport, Guid("34723AFF-0C9D-49D0-9896-7AB52DF8CD8A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface Client {
         int Same(Element a, Element b); void Reserved4(); void Reserved5();
         Element FromHandle(IntPtr hwnd);
         void Reserved7(); void Reserved8(); void Reserved9(); void Reserved10(); void Reserved11(); void Reserved12(); void Reserved13();
-        void Reserved14(); void Reserved15(); Walker RawWalker(); void Reserved17(); void Reserved18(); void Reserved19(); void Reserved20();
+        Walker ControlWalker(); void Reserved15(); Walker RawWalker(); void Reserved17(); void Reserved18(); void Reserved19(); void Reserved20();
         [return: MarshalAs(UnmanagedType.IUnknown)] object TrueCondition();
-        void Reserved22(); void Reserved23(); void Reserved24(); void Reserved25(); void Reserved26(); void Reserved27();
-        void Reserved28(); void Reserved29(); void Reserved30(); void Reserved31(); void Reserved32(); void Reserved33();
+        void Reserved22(); Condition Property(int id,[MarshalAs(UnmanagedType.Struct)] object value);
+        void Reserved24(); void Reserved25(); void Reserved26(); void Reserved27();
+        void Reserved28(); void Reserved29(); void Reserved30(); void Reserved31();
+        void Subscribe(int id, Element element, int scope, IntPtr cache, ITextNotice listener);
+        void Unsubscribe(int id, Element element, ITextNotice listener);
         void Reserved34(); void Reserved35(); void Reserved36(); void Reserved37(); void Reserved38(); void Reserved39();
         void Reserved40(); void Reserved41(); void Reserved42(); void Reserved43(); void Reserved44(); void Reserved45();
         void Reserved46(); void Reserved47(); void Reserved48(); void Reserved49(); void Reserved50(); void Reserved51();
@@ -45,7 +51,7 @@ namespace ElectronNative {
         int Role();
         void Reserved22();
         [return: MarshalAs(UnmanagedType.BStr)] string Name();
-        void Reserved24(); void Reserved25(); int Focused(); void Reserved27();
+        void Reserved24(); void Reserved25(); int Focused(); int Focusable();
         int Enabled();
         [return: MarshalAs(UnmanagedType.BStr)] string Id();
         [return: MarshalAs(UnmanagedType.BStr)] string ClassName();
@@ -78,9 +84,12 @@ namespace ElectronNative {
     interface Ranges { int Count(); Span At(int i); }
     [ComImport, Guid("a543cc6a-f4ae-494b-8239-c814481187a8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface Span {
-        void Reserved3(); void Reserved4(); int Distance(int endpoint, Span other, int target);
-        void Reserved6(); void Reserved7(); void Reserved8(); void Reserved9(); void Reserved10(); void Reserved11();
+        Span Copy(); void Reserved4(); int Distance(int endpoint, Span other, int target);
+        void Reserved6(); void Reserved7(); void Reserved8();
+        [return: MarshalAs(UnmanagedType.Struct)] object Attribute(int id);
+        void Reserved10(); Element Enclosing();
         [return: MarshalAs(UnmanagedType.BStr)] string GetText(int max);
+        void Reserved13(); void Reserved14(); void EndAt(int endpoint, Span other, int otherEndpoint);
     }
     [ComImport, Guid("88f4d42a-e881-459d-a77c-73bbbb7e02dc"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface Scroll {

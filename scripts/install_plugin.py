@@ -15,7 +15,7 @@ import sys
 import tempfile
 import tomllib
 
-from bcu_profile import HOME_NAME, NAME, ID, MARKET, VERSION, PREVIOUS, cache_dir, home_dir, read_service
+from bcu_profile import HOME_NAME, NAME, ID, MARKET, VERSION, SUPPORTED, cache_dir, home_dir, read_service
 from register import change, AUDIO, WINDOWS, CONTROLS
 from check_plugin import inspect
 
@@ -36,7 +36,8 @@ RULE_FILES = {"BCU_CONTROL_RULES":"control.json", "BCU_WIDGET_RULES":"widgets.js
               "BCU_VIEWPORT_RULES":"viewport.json"}
 OPTIONAL = ("chromium.append,chromium.expand,chromium.scroll,chromium.select,rich.append,rich.select,"
             "owner.scroll,owner.select,owner.reveal,owner.expand,owner.collapse,"
-            "editor.scroll,editor.select,editor.append,viewport.scroll")
+            "editor.scroll,editor.select,editor.append,viewport.scroll,"
+            "codex.fill,codex.append,codex.edit,codex.delete,codex.submit")
 PATH_KEYS = frozenset((*ENV_PATHS,*RULE_FILES,"BCU_EDITOR_EXE","BCU_EVERYTHING_EXE"))
 POLICY_KEYS = PATH_KEYS | {"BCU_WINDOW_ACTIONS","BCU_ALLOW_ACTIONS","BCU_CAPTURE"}
 
@@ -383,7 +384,7 @@ def existing_install(home,cfg):
     package=root/"plugins"/NAME
     manifest=json.loads((package/".codex-plugin/plugin.json").read_bytes())
     version=manifest["version"]
-    if manifest["name"]!=NAME or version not in (PREVIOUS,VERSION):
+    if manifest["name"]!=NAME or version not in SUPPORTED:
         raise ValueError("Unknown version or origin")
     cache=cache_dir(home,version)
     if (package.resolve()!=package or cache.resolve()!=cache or
@@ -398,13 +399,15 @@ def existing_install(home,cfg):
     return version,current["env"]
 
 
-def deploy(apply=False,overrides=None):
+def deploy(apply=False,overrides=None,*,refresh=False):
     home=home_dir().resolve(strict=True)
     config=home/"config.toml"
     if config.resolve()!=config or (home/"backups").resolve()!=home/"backups":
         raise RuntimeError("Unexpected configuration link")
     original=config.read_bytes() if config.exists() else b""
     base=tomllib.loads(original.decode("utf-8-sig"))
+    if refresh and (overrides is not None or "bcu" in base.get("mcp_servers",{})):
+        raise ValueError("A same-version refresh cannot change policy or migrate another service")
     if "bcu" in base.get("mcp_servers",{}):
         return migrate(apply,overrides)
     source=home/HOME_NAME
@@ -412,17 +415,21 @@ def deploy(apply=False,overrides=None):
     old={}
     if ID in base.get("plugins",{}) or MARKET in base.get("marketplaces",{}):
         previous,old=existing_install(home,base)
-    elif source.exists() or cache_dir(home).exists() or cache_dir(home,PREVIOUS).exists():
+    elif source.exists() or any(cache_dir(home,v).exists() for v in SUPPORTED):
         raise RuntimeError("Unregistered BCU files found. Preserve and inspect them before installing.")
     if (home/"skills"/NAME).exists():
         raise RuntimeError("Standalone skill without managed service found")
     env=preferences(home,old,overrides)
+    if refresh and (previous!=VERSION or env!=old):
+        raise ValueError("Refresh requires a managed installation of this version with identical policy")
+    if refresh:
+        print("Rebuild this managed version with its existing permissions",flush=True)
     print("Version",previous or "fresh","->",VERSION,flush=True)
     print("Capture",env["BCU_CAPTURE"],"system",env["BCU_ALLOW_ACTIONS"],"windows",env["BCU_WINDOW_ACTIONS"])
     if not apply:
         print("Preview only. No files changed.")
         return
-    if previous==VERSION and env==old:
+    if previous==VERSION and env==old and not refresh:
         print(json.dumps(inspect(home),ensure_ascii=True))
         print("Unchanged managed installation verified")
         return
@@ -476,6 +483,8 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rehearse",action="store_true")
     parser.add_argument("--apply",action="store_true")
+    parser.add_argument("--refresh",action="store_true",
+                        help="Rebuild the managed current version only. Keeps policy and backup checks.")
     parser.add_argument("--policy",type=Path,help="Local JSON overrides. Omit to keep existing permissions.")
     args=parser.parse_args()
     if args.rehearse:
@@ -490,4 +499,4 @@ if __name__=="__main__":
             policy=json.loads(args.policy.read_text(encoding="utf-8-sig"))
             if type(policy) is not dict:
                 sys.exit("Expected a JSON object")
-        deploy(args.apply,policy)
+        deploy(args.apply,policy,refresh=args.refresh)

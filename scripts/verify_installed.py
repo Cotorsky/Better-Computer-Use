@@ -37,9 +37,12 @@ async def verify():
             if "--verify-upgrade-policy" in sys.argv:
                 assert "input.set" in caps["enabled_writes"] and not caps["editor_configured"]
                 assert not {"wifi.connect","brightness.set"}.intersection(caps["enabled_writes"])
-                assert set(caps["enabled_window_actions"]) == {a for a in caps["window_action_types"]
-                    if a.split(".")[0] not in ("editor","rich","chromium","owner","viewport")}
-                assert len(caps["enabled_window_actions"])==25 and len(caps["enabled_writes"])==10
+                expected={a for a in caps["window_action_types"]
+                          if a.split(".")[0] not in ("editor","rich","chromium","owner","viewport","codex")}
+                if "--codex-enabled" in sys.argv:
+                    expected.update(("codex.fill","codex.append","codex.edit","codex.delete","codex.submit"))
+                assert set(caps["enabled_window_actions"])==expected
+                assert len(caps["enabled_writes"])==10
                 assert caps["declared_rule_counts"]==dict(control=0,widget=0,qt=0,wpf=0,electron=0,owner=0,rich=0,chromium=0,viewport=0)
             print("Active",caps["version"],caps["profile"],"tools",len((await client.list_tools()).tools))
             with scroll._fixture("text-fixture") as target:

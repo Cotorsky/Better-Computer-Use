@@ -150,6 +150,12 @@ def release_window(binding: str) -> dict:
         return {"ok": True, "released": _bindings.pop(binding, None) is not None}
 
 
+def _remaining(binding):
+    with _LOCK:
+        item=_bindings.get(binding)
+        return max(0.,item[1]-time.monotonic()) if item else 0.
+
+
 def _run_worker(mode, payload, timeout):
     try:
         args = [sys.executable, "-I", str(Path(__file__).resolve()), mode]

@@ -67,7 +67,8 @@ def inspect(home):
                 "bcu_editor_status","bcu_qt_capabilities","bcu_wpf_capabilities","bcu_electron_capabilities",
                 "bcu_window_diagnose","bcu_app_inventory","bcu_app_sessions","bcu_rich_status",
                 "bcu_rich_find","bcu_chromium_capabilities","bcu_everything_search",
-                "bcu_viewport_capabilities"}<=set(tools):
+                "bcu_viewport_capabilities","bcu_media_status","bcu_media_preview","bcu_panel_map",
+                "bcu_codex_status","bcu_codex_draft_preview","bcu_codex_submit_preview"}<=set(tools):
             raise RuntimeError("Missing registered tools")
         return {"plugin":ID,"version":VERSION,"skills":[s["name"] for s in visible],
                 "mcp":"bcu","tools":tools,"tool_count":len(tools)}

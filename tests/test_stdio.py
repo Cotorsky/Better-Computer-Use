@@ -13,7 +13,7 @@ async def check(folder):
     source = Path(folder) / "comfy.settings.json"
     source.write_text('{"Comfy.Theme":"test"}', encoding="utf8")
     args = StdioServerParameters(command=sys.executable, args=["-m", "bcu.server"],
-                                 env={"BCU_ALLOW_ACTIONS": "", "BCU_CAPTURE": "0",
+                                 env={"BCU_ALLOW_ACTIONS": "", "BCU_WINDOW_ACTIONS": "", "BCU_CAPTURE": "0",
                                       "BCU_COMFY_ROOT": folder, "BCU_VSCODE_SNAPSHOT": ""})
     async with stdio_client(args) as (reader, writer):
         async with ClientSession(reader, writer) as client:
@@ -22,7 +22,9 @@ async def check(folder):
             assert {"bcu_snapshot", "bcu_system_preview", "bcu_route", "bcu_workbench_submit",
                     "bcu_workbench_status","bcu_workbench_cancel","bcu_readiness","bcu_psd_inspect",
                     "bcu_control_capabilities","bcu_explorer_tabs","bcu_window_support",
-                    "bcu_qt_capabilities","bcu_electron_capabilities","bcu_text_preview","bcu_editor_status"} <= names
+                    "bcu_qt_capabilities","bcu_electron_capabilities","bcu_text_preview","bcu_editor_status",
+                    "bcu_codex_status","bcu_codex_draft_preview","bcu_codex_submit_preview",
+                    "bcu_panel_map","bcu_media_status","bcu_media_preview"} <= names
 
             async def call(name, **kwargs):
                 out = await client.call_tool("bcu_" + name, kwargs)
@@ -39,8 +41,23 @@ async def check(folder):
             assert (await call("system_read", action="capabilities"))["ok"]
             assert (await call("route", app="browser"))["mode"] == "host_handoff"
             assert len((await call("route", app="all"))["routes"]) == 51
-            assert caps["version"]=="1.0.0" and not caps["discovery_grants_permissions"]
-            assert len(names)==41 and len(caps["window_action_types"])==40
+            assert caps["version"]=="1.1.0" and not caps["discovery_grants_permissions"]
+            assert len(names)==47 and len(caps["window_action_types"])==45
+            assert not caps["codex_composer"]["submit_enabled"] and not caps["codex_composer"]["draft_actions"]
+            assert not (await call("codex_status",binding="expired",thread_id="bad",thread_title="sample"))["ok"]
+            assert not (await call("codex_draft_preview",binding="expired",thread_id="bad",thread_title="sample",operation="submit"))["ok"]
+            assert not (await call("codex_submit_preview",binding="expired",thread_id="bad",thread_title="sample",expected_text="test"))["ok"]
+            # Exercise JSON decoding as well as the Python permission check.
+            dummy=dict(binding="never-bound",thread_id="11111111-1111-1111-1111-111111111111",
+                       thread_title="Local example",expected_text="Example")
+            assert (await call("codex_submit_preview",**dummy))["error"]=="EXPLICIT_SEND_REQUIRED"
+            assert (await call("codex_submit_preview",**dummy,explicit_send=True))["error"]=="ACTION_DISABLED"
+            for invalid in (1,0,"true","1","yes",None,[],{}):
+                r=await client.call_tool("bcu_codex_submit_preview",dict(dummy,explicit_send=invalid))
+                assert getattr(r,"is_error",getattr(r,"isError",False))
+            assert not (await call("panel_map",binding="expired"))["ok"]
+            assert not (await call("media_status",app="unknown"))["ok"]
+            assert not (await call("media_preview",app="unknown",action="media.play"))["ok"]
             assert not (await call("rich_status",binding="expired",child_hwnd=1))["ok"]
             assert not (await call("rich_find",binding="expired",child_hwnd=1,rule="r",needle="synthetic"))["ok"]
             assert not (await call("chromium_capabilities",binding="expired"))["ok"]

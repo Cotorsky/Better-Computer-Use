@@ -31,6 +31,21 @@ def _window(w, app, goal):
     base = {**_pick(product, goal),"backend":kind}
     if kind=="helper":
         return _stop("HELPER_WINDOW")
+    if product=="codex" and goal in ("draft","fill","append","edit","delete","submit","send",
+                                      "codex.fill","codex.append","codex.edit","codex.delete","codex.submit"):
+        operation=goal.removeprefix("codex.")
+        if operation=="send": operation="submit"
+        if operation=="draft":
+            return {**base,"next":"bcu_codex_status","requires_unique_thread":True,"read_only":True}
+        action="codex."+operation
+        return {**base,"next":"bcu_codex_status","action":action,"enabled":action in live.enabled(),
+                "preview":"bcu_codex_submit_preview" if operation=="submit" else "bcu_codex_draft_preview",
+                "requires_preview":True,"requires_unique_thread":True,"explicit_send_required":operation=="submit"}
+    if goal=="panels":
+        from .panels import supports_image
+        if not supports_image(w.executable):
+            return _stop("USE_APP_SPECIFIC_ROUTE")
+        return {**base,"next":"bcu_panel_map","read_only":True}
     if product=="everything" and goal=="search":
         return _unbound(product,goal)
     if product=="unverified_host":
@@ -39,6 +54,12 @@ def _window(w, app, goal):
         return _sessions(product,goal,w.executable)
     if product in catalog.BY_ID and catalog.BY_ID[product].family in catalog.EXTRA_FAMILIES:
         if goal in ("", "inspect", "live", "diagnose"):
+            if product=="codex":
+                return {**base,"next":"bcu_window_diagnose","read_only":True,
+                        "composer_status":"bcu_codex_status","requires_unique_thread":True}
+            from .panels import supports_image
+            if supports_image(w.executable):
+                base["panel_probe"]="bcu_panel_map"
             return {**base,"next":"bcu_window_diagnose","read_only":True}
     if kind=="inspect_only":
         return {**_stop("NO_VERIFIED_BACKGROUND_ACTION"),"inspect":"bcu_window_diagnose"}
@@ -176,11 +197,17 @@ def _sessions(kind,goal,name):
     if goal=="media" and not catalog.BY_ID[kind].media:
         return _stop("NO_EXACT_PLAYER_ROUTE")
     return {**_pick(kind,goal),"next":"bcu_app_sessions","lookup":name,"read_only":True,
+            **({"player_status":"bcu_media_status","player_preview":"bcu_media_preview"} if goal=="media" else {}),
             "global_fallback":False,"requires_unique_session":True}
 
 
 def _unbound(kind, goal):
     base = _pick(kind, goal)
+    if kind=="codex" and goal in ("draft","fill","append","edit","delete","submit","send",
+                                  "codex.fill","codex.append","codex.edit","codex.delete","codex.submit"):
+        return {**base,"next":"bcu_list_windows","then":"bcu_bind","inspect":"bcu_codex_status",
+                "requires_explicit_target":True,"requires_unique_thread":True,
+                "explicit_send_required":goal in ("submit","send","codex.submit")}
     if kind=="everything" and goal=="search":
         if not os.getenv("BCU_EVERYTHING_EXE"):
             return _stop("EVERYTHING_NOT_CONFIGURED")

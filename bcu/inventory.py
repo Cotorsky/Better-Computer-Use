@@ -59,7 +59,7 @@ def _summarize(data, windows, include_installed):
     apps=[]
     for key,sources in observed.items():
         p=catalog.BY_ID[key]
-        apps.append({"app":key,"display_name":p.label,"interface":"inspect_only" if key=="codex" else p.family,
+        apps.append({"app":key,"display_name":p.label,"interface":"composer_only" if key=="codex" else p.family,
                  "running":bool(sources & {"processes","window"}),
                  "installed_evidence":sorted(sources.intersection(_SOURCES)),
                  "window_candidates":candidates[key],"helper_windows":helpers[key],

@@ -85,6 +85,9 @@ def _collect(w, counts, limit):
         if live._folder(w):
             return dict(out, next="bcu_explorer_tabs", requires_tab_identity=True)
         return dict(out, next=None, reason="NOT_A_FOLDER_WINDOW")
+    if app=="codex":
+        return dict(out,next="bcu_codex_status",requires_unique_thread=True,
+                    generic_writes=False,reason="CODEX_COMPOSER_ONLY")
     if kind in ("helper","inspect_only"):
         return dict(out,next=None if kind=="helper" else "bcu_uia_tree",
                      reason="HELPER_WINDOW" if kind=="helper" else "USE_APP_SPECIFIC_ROUTE")

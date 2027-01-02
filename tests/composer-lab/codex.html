@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en" data-layout="codex">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+  <title>BCU Composer Sample</title>
+  <style>
+    body { font: 17px system-ui; padding:14px; }
+    .ProseMirror { min-height:85px;border:1px solid gray;padding:5px;margin:10px 0; }
+    p { margin:0; }
+  </style>
+</head>
+<body>
+  <div role="toolbar">
+    <button type="button" aria-label="BCU Composer Sample">BCU Composer Sample</button>
+  </div>
+  <form>
+    <div role="group">
+      <div id="pm"></div>
+      <button type="button" class="h-token-button-composer" aria-label="Add files and more">+</button>
+      <button type="button" class="h-token-button-composer" aria-label="Dictate">Mic</button>
+      <button type="submit" class="size-token-button-composer" id="send" aria-label="Send" disabled>Send</button>
+    </div>
+  </form>
+  <script src="pm.bundle.js"></script>
+  <script src="model.js"></script>
+</body>
+</html>

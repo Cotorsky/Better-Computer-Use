@@ -8,7 +8,7 @@ import secrets
 import threading
 import time
 
-from . import desktop, widgets, listview, editor, owner_rules, catalog
+from . import desktop, widgets, listview, editor, owner_rules, catalog, codex_input
 from .policy import denied
 from .wpf_rules import WPF_ACTIONS, valid_wpf
 from .thirdparty_rules import QT_ACTIONS, valid_qt
@@ -18,7 +18,7 @@ CHROMIUM_ACTIONS = frozenset({"chromium.append","chromium.scroll","chromium.expa
 RICH_ACTIONS = frozenset({"rich.append","rich.select"})
 NEW_ACTIONS = CHROMIUM_ACTIONS | RICH_ACTIONS | owner_rules.ACTIONS | {"viewport.scroll"}
 EXTENDED = ({"text.append", "list.select", "control.check", "control.select", "control.invoke"} | QT_ACTIONS | ELECTRON_ACTIONS | WPF_ACTIONS
-            | widgets.ACTIONS | editor.ACTIONS | listview.ACTIONS | NEW_ACTIONS)
+            | widgets.ACTIONS | editor.ACTIONS | listview.ACTIONS | NEW_ACTIONS | codex_input.ACTIONS)
 ACTIONS = {"explorer.refresh", "explorer.select", "scroll.up", "scroll.down"} | EXTENDED
 
 
@@ -97,6 +97,8 @@ class _Plan:
 def _validate(action, params):
     if not isinstance(action, str) or action not in ACTIONS or type(params) is not dict:
         return False
+    if action in codex_input.ACTIONS:
+        return codex_input.valid(action,params)
     if action in widgets.ACTIONS:
         return widgets.valid(action,params)
     if action in editor.ACTIONS:
@@ -161,6 +163,10 @@ def _dispatch(window, action, params, guard=None):
 
 
 def _dispatch_locked(window, action, params, guard=None):
+    if action in codex_input.ACTIONS:
+        # Only the dedicated composer verifier can admit foreground writes.
+        # It separately verifies the package, thread, label, tools and actual lane.
+        return codex_input.transact(window,action,params,guard)
     if not _background(window):
         return denied("BACKGROUND_REQUIRED")
     from .support import family
@@ -268,6 +274,12 @@ class WindowPlans:
             return denied("ACTION_DISABLED")
         params = deepcopy(params)
         with self.lock:
+            if action in codex_input.ACTIONS:
+                # One conversation may have multiple window bindings. Even a
+                # refused re-preview supersedes older intent for that thread.
+                self.pending={k:p for k,p in self.pending.items()
+                              if p.action not in codex_input.ACTIONS or
+                              p.params["thread_id"]!=params["thread_id"]}
             result = dict(desktop._with_binding(binding, lambda w: _dispatch(w, action, params)))
             guard = result.pop("state_token" if action.startswith("explorer.") else "guard", None)
             result.pop("expires_in", None)  # Only the outer plan TTL applies to the client.
@@ -307,8 +319,14 @@ class WindowPlans:
                 nonlocal attempted
                 if self.clock() >= p.expires:
                     return denied("INVALID_OR_EXPIRED_PLAN")
+                guard=p.guard
+                if p.action in codex_input.ACTIONS:
+                    remaining=min(p.expires-self.clock(),desktop._remaining(p.binding))
+                    if remaining<=0:
+                        return denied("INVALID_OR_EXPIRED_PLAN")
+                    guard=dict(guard,deadline=codex_input.tick_ms()+int(remaining*1000)-40)
                 attempted = True
-                return _dispatch(window, p.action, p.params, p.guard)
+                return _dispatch(window, p.action, p.params, guard)
             try:
                 result = dict(desktop._with_binding(p.binding, execute))
             except Exception:

@@ -1,13 +1,41 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "scope": "test evidence only; no automatic permissions",
   "records": [
     {
       "app": "codex",
       "method": "local_marketplace",
       "evidence": "temporary_profile_and_real_app_server",
-      "verified": ["plugin_install", "plugin_owned_skill", "41_tools", "single_server", "selective_legacy_restore", "policy_preservation", "rollback"],
+      "verified": ["plugin_install", "plugin_owned_skill", "47_tools", "single_server", "selective_legacy_restore", "policy_preservation", "rollback"],
       "excluded": ["hot_reload_existing_chat"]
+    },
+    {
+      "app": "codex-composer",
+      "method": "local thread metadata, package identity and UI Automation",
+      "evidence": "synthetic_prosemirror_on_non_input_desktop",
+      "verified": ["fill", "append", "edit", "delete", "whole_text_comparison", "offline_submit_once", "busy_refusal", "readback"],
+      "excluded": ["real_message_submission", "server_delivery", "durable_storage", "arbitrary_contenteditable"]
+    },
+    {
+      "app": "codex-composer",
+      "method": "one consented blank composer fill, separate exact comparisons",
+      "evidence": "windows_store_desktop_app",
+      "verified": ["one_foreground_fill", "independent_text_match", "background_read_only_match"],
+      "excluded": ["background_writes", "other_live_edits", "live_submission", "durable_storage"]
+    },
+    {
+      "app": "third-party-panels",
+      "method": "read-only regional UI Automation counts",
+      "evidence": "isolated_wpf_and_electron",
+      "verified": ["anonymous_panel_map", "scroll_candidates", "password_refusal"],
+      "excluded": ["permission_grants", "arbitrary_ui_actions"]
+    },
+    {
+      "app": "media-player",
+      "method": "specific Windows media control session",
+      "evidence": "synthetic_sessions_and_read_only_manager",
+      "verified": ["identity_matching", "capability_mask", "single_use", "reject_changed_session"],
+      "excluded": ["real_player_commands", "track_content_verification"]
     },
     {
       "app": "electron-packaged",

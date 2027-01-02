@@ -63,6 +63,17 @@ class PluginTests(unittest.TestCase):
         self.assertEqual({k:updated[k] for k in enabled},enabled)
         self.assertNotIn("rich.append",updated["BCU_WINDOW_ACTIONS"])
 
+    def test_refresh_is_not_an_install_or_permission_change(self):
+        with TemporaryDirectory() as tmp,patch.dict(os.environ,CODEX_HOME=tmp):
+            with self.assertRaisesRegex(ValueError,"managed installation"):
+                deploy(True,refresh=True)
+            with self.assertRaisesRegex(ValueError,"cannot change policy"):
+                deploy(True,{"BCU_WINDOW_ACTIONS":"codex.submit"},refresh=True)
+            self.assertEqual(list(Path(tmp).iterdir()),[])
+        example=json.loads((ROOT/"examples/codex-drafts-only.json").read_bytes())
+        grants=preferences(ROOT,{},example)["BCU_WINDOW_ACTIONS"]
+        self.assertEqual(set(grants.split(",")),{"codex.fill","codex.append","codex.edit","codex.delete"})
+
     def test_preserve_configuration(self):
         legacy=b'[features]\nexample=true\n'+config_text(sys.executable, Path("workspace")).encode()
         new=change(legacy,"",True)+b'\n[plugins."better-computer-use@bcu-local"]\nenabled=true\n'

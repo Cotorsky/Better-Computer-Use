@@ -151,6 +151,16 @@ def application_routes():
     for p in PROFILES:
         if p.family not in EXTRA_FAMILIES:
             continue
+        if p.key=="codex":
+            yield p.key, {
+                "mode":"profile","display_name":p.label,"family":p.family,
+                "interface":"Codex main composer only / packaged Windows app",
+                "probe":["bcu_codex_status"],"verify":["verified","independent_readback","outcome_unknown"],
+                "generic_writes":False,"requires_unique_thread":True,"system_media_candidate":False,
+                "steps":["绑定已打开的唯一对话和主输入框。编辑仅使用草稿预演。",
+                         "本人明确要求发送指定正文时单独预演。忙碌时拒绝，结果不明时不重试。"],
+            }
+            continue
         yield p.key, {
             "mode":"profile","display_name":p.label,"family":p.family,
             "interface":names[p.family],"probe":["bcu_window_diagnose"],

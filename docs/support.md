@@ -1,4 +1,4 @@
-# 1.0.0 应用、窗口与系统操作清单
+# 1.1.0 应用、窗口与系统操作清单
 
 这份清单列出代码里已有的路径和验证范围。它不包含任何人的应用清单。调用 `bcu_capabilities` 查看当前服务的开关，调用 `bcu_app_inventory` 只读匹配程序，调用 `bcu_window_diagnose` 判断一个已绑定窗口实际暴露了哪些模式。
 
@@ -16,14 +16,16 @@
 
 ## 已打开的第三方应用
 
+对[支持区域检查的 21 款应用](panels.md)，可用 `bcu_panel_map` 查看可见主窗口中的匿名结构。先看 `inspected` 和 `partial`。即使发现了滚动模式或编辑框，仍需独立核对具体控件和权限。识别不会产生可执行的计划。
+
 | 代表应用或技术 | 优先路径 | 可用范围 |
 | --- | --- | --- |
 | QQ、ChatGPT、Discord、Claude、LM Studio、Qoder | 打包 Chromium 结构诊断，必要时检查独立视口 | 可以只读识别控件。实际窗口需逐一核实。没有通用聊天输入或发送能力 |
-| Codex 自身 | 只读诊断 | 即使程序文件名与其他桌面客户端共用，已识别为 Codex 的窗口也不接受后台写入 |
+| Codex 自身 | [商店版主输入框](codex-input.md) | 支持前台空闲或保持后台的纯文本草稿和独立提交预演。通用写入仍关闭。忙碌时拒绝提交，不排队或中断 |
 | 微信、百度网盘、夸克网盘、Steam、PikPak | 自绘容器、原生子控件或 UIA 结构 | 找到标准控件后再核对规则。不能把渲染面板、托盘窗口或辅助进程当作可点击控件 |
 | OBS、PureRef、qBittorrent、腾讯会议、SVP | 实际窗口类和控件模式优先 | Qt 6 Widgets 可能支持相应动作。应用功能、版本以及内部自绘区需要单独核实 |
 | Clash Verge、小米互联、Teams | WebView 主机检查 | 仅核查元数据。不会将内嵌浏览器当作已连接的浏览器标签页 |
-| 网易云音乐、PotPlayer、腾讯视频、哔哩哔哩、Spotify | `bcu_app_sessions` → 逐应用音量或媒体会话 | 仅精确匹配。缺少播放器会话或多重匹配时不自动替换目标 |
+| 网易云音乐、PotPlayer、腾讯视频、哔哩哔哩、Spotify | `bcu_app_sessions` 检查音量，[指定播放器控制](media.md)核对媒体会话 | 精确匹配一个来源和会话对象。检查可用动作。来源缺失或多重匹配时拒绝 |
 | Everything | [Query2 只读文件名搜索](everything.md) | 显式配置并核实已运行的受信程序。默认只返回数量。验证使用独立模拟服务，真实索引未用于测试 |
 | 文件资源管理器 | [已有 Shell 视图](explorer.md) | 核对本地文件夹和标签，读项目及选中数量、刷新、按叶子文件名选中。不切换标签、不替换选择，有选中项时不刷新 |
 | Windows 记事本、传统编辑器 | [普通文本](text.md) 与 [RichEdit 范围](richtext.md) | 依据真实子控件决定。现代记事本、富文本网页与 Word 各有自己的文档模型 |
@@ -45,10 +47,12 @@
 
 ## 控件动作速查
 
-窗口操作通过 `bcu_window_preview` 生成计划。文字优先用 `bcu_text_preview`，以便接口根据目标类型分流。动作中的 `index` 从 0 开始。`child_hwnd` 是重新核实的子控件句柄。`rule` 是本机审核过的具体规则名。
+一般窗口操作通过 `bcu_window_preview` 生成计划，文字用 `bcu_text_preview`，Codex 仅接受专用预演。动作中的 `index` 从 0 开始。`child_hwnd` 是重新核实的子控件句柄。`rule` 是本机审核过的具体规则名。
 
 | 路径 | 动作与主要参数 | 限制 |
 | --- | --- | --- |
+| [Codex 草稿](codex-input.md) | `bcu_codex_status`、`bcu_codex_draft_preview`，对应 `codex.fill/append/edit/delete` | 绑定唯一已开对话。填入限空框。编辑和删除要求已知短语唯一匹配 |
+| [Codex 独立提交](codex-input.md) | `bcu_codex_submit_preview`，对应 `codex.submit` | 仅在明确指定发送、对话和全文后预演。忙碌、有焦点、正文变化或附带上下文时停止。提交仅用隔离样本验收 |
 | [标准 Win32、部分 Windows Forms](text.md) | `text.append`、`list.select`，传 child_hwnd 和 text 或 index | 末尾空选区、单选列表、真实底层类。拒绝密码、只读和转换输入 |
 | [标准滚动](scroll.md) | `scroll.up/down` 传 child_hwnd 与 lines，`report.reveal` 传 child_hwnd 与 index | 每次 1–10 行，标准报表以选中项不变为条件 |
 | [受限原生控件](control.md) | `control.check/select/invoke` | 两态复选框、非编辑式下拉、可验证刷新结果的按钮。需要精确规则 |
@@ -70,7 +74,7 @@
 | --- | --- | --- |
 | 默认多媒体输出 | `volume.get` | `volume.set`、`volume.mute` |
 | 应用音量 | `audio.sessions`、`bcu_app_sessions` | `audio.set`、`audio.mute`，需要唯一会话 |
-| 媒体 | `media.status` | `media.play/pause/toggle/next/previous`，需要播放器提供对应操作 |
+| 媒体 | `media.status`、`bcu_media_status` | `media.play/pause/toggle/next/previous`。要求指定播放器时只用 `bcu_media_preview`，需要播放器提供对应操作 |
 | 键盘布局 | `input.list` | `input.set` 仅适用于按应用模式。全局模式拒绝逐窗口切换，直接输入中文无需切换 |
 | 亮度 | `brightness.list` | `brightness.set` 需 WMI 或 DDC/CI 支持 |
 | 无线网络 | `wifi.list` | `wifi.connect` 只使用已保存配置，切网可能中断远程连接 |

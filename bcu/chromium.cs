@@ -50,7 +50,7 @@ namespace ElectronNative {
         public PackagedSession() {
             client=(Client)new CUIAutomation8();
             client.SetAutoFocus(0);
-            client.SetConnectionTimeout(1600);
+            client.SetConnectionTimeout(3000);
             client.SetTransactionTimeout(2000);
             Require(!AutoFocus,"AUTO_FOCUS_UNSAFE");
         }
@@ -97,8 +97,10 @@ namespace ElectronNative {
         }
         Elements Open(IntPtr hwnd,int owner) {
             pid=owner;
-            root=client.FromHandle(hwnd);
-            Require(!AutoFocus && root.ProcessId()==pid && root.Handle()==hwnd && root.Password()==0,"BAD_TARGET");
+            try {
+                root=client.FromHandle(hwnd);
+                Require(!AutoFocus && root!=null && root.ProcessId()==pid && root.Handle()==hwnd && root.Password()==0,"BAD_TARGET");
+            } catch(COMException){throw new InvalidOperationException("CHROMIUM_CONNECTION_UNAVAILABLE");}
             Elements tree=null;
             document=null; Documents=0;
             for(int retry=0;retry<10 && Documents==0;retry++) {

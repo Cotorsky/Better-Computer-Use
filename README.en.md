@@ -33,9 +33,13 @@ Try asking Codex to “inspect the controls in the specified background window w
 
 ## What is supported
 
+Version 1.1 adds a [dedicated Codex composer](docs/codex-input.md), [anonymous panel inspection](docs/panels.md) for 21 desktop products and [player-specific controls](docs/media.md). All new window grants are opt-in. The plugin exposes 47 MCP tools.
+
 | Task | Available route and scope |
 | --- | --- |
 | Discover applications | On-demand catalog matches, window and tray counts, UI Automation pattern summaries. No command lines or document text in inventory results |
+| Edit an open Codex draft | Bind a Windows Store app window and match a unique local thread ID and title. Fill an empty composer, append, replace or remove one known phrase. Keep the app in its existing position |
+| Submit an exact Codex draft | Requires a separate grant and an explicit send request specifying the conversation and full text. Reject busy, focused and ambiguous targets. No queueing or retries. Submission tested on an offline fixture only. A cleared editor cannot prove delivery |
 | Type Chinese | Direct Unicode append in compatible controls, without changing the keyboard layout or IME. Never submit a form as a side effect of typing |
 | Work with formatted text | Bound RichEdit ranges, exact phrase matching with a dedicated rule, verified selection and formatting-preserving append. Does not automate a live Word document |
 | Scroll and select | Standard Win32 controls, verified WinForms wrappers, reviewed owner-drawn lists, report rows, loaded tree branches and specific UIA viewports |

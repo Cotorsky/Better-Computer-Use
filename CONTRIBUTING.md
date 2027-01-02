@@ -41,3 +41,5 @@ $env:BCU_TEST_EVERYTHING = '1'
 升级演练使用临时 CODEX_HOME，创建合成安装和离屏控件。并发演练让两个本地服务对同一测试框竞争一次性计划。Everything 集成测试使用独立模拟端点。打包版 Electron 和部分 Qt 测试还需要开发者另备指定版本运行时。参见[打包版验证](docs/chromium.md)和[Qt 路径](docs/thirdparty.md)。
 
 测试前确认环境中没有非预期的 `BCU_TEST_*` 或 `BCU_LIVE_*` 开关。不要将开发用的测试开关写入日常插件配置。
+
+Codex 的编辑和提交验证使用[本地 ProseMirror 表单](tests/composer-lab/README.md)，复测命令见[输入框说明](docs/codex-input.md)。表单阻止网络提交，只统计测试事件。不要把真实会话、对话 ID 或消息草稿放进测试。另见[指定播放器的合成会话](docs/media.md)和[区域检查的离屏样本](docs/panels.md)。

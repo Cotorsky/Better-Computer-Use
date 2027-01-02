@@ -30,8 +30,6 @@ def previous(home):
     # No application is started from the old package and no personal paths are used.
     policy=preferences(home,{},{"BCU_WINDOW_ACTIONS":WINDOW_ACTIONS,"BCU_CAPTURE":"1",
                                 "BCU_ALLOW_ACTIONS":SYSTEM})
-    for kind in ("OWNER","CHROMIUM","RICH","VIEWPORT"):
-        policy.pop("BCU_"+kind+"_RULES")
     src=home/HOME_NAME
     p=prepare(src,home,policy)
     manifest=json.loads((p/".codex-plugin/plugin.json").read_bytes())
@@ -64,6 +62,10 @@ def main():
         deploy(True,{"BCU_WINDOW_ACTIONS":"scroll.up,scroll.down"})
         assert read_service(home)["env"]["BCU_WINDOW_ACTIONS"]=="scroll.up,scroll.down"
         deploy(True)
+        same=read_service(home)["env"]
+        deploy(True,refresh=True)
+        assert read_service(home)["env"]==same
+        print("Same-version refresh with unchanged permissions OK")
         remove(home)
         print("Fresh defaults, explicit policy change, idempotent recheck and uninstall OK")
     with profile() as home:

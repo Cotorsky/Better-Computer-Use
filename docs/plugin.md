@@ -1,8 +1,8 @@
 # 安装、升级与权限
 
-Better Computer Use 1.0.0 使用 [Codex 本地插件](https://developers.openai.com/codex/plugins/build/) 结构。插件 ID 为 `better-computer-use@bcu-local`，包含一个 Skill 和名为 `bcu` 的本地标准输入输出服务。配套工作台、规则说明、应用适配器和手动发布版 VS Code 扩展随安装复制。Adobe、Eagle 及浏览器连接器由 Codex 单独管理。
+Better Computer Use 1.1.0 使用 [Codex 本地插件](https://developers.openai.com/codex/plugins/build/) 结构。插件 ID 为 `better-computer-use@bcu-local`，包含一个 Skill 和名为 `bcu` 的本地标准输入输出服务。配套工作台、规则说明、应用适配器和手动发布版 VS Code 扩展随安装复制。Adobe、Eagle 及浏览器连接器由 Codex 单独管理。
 
-## 1. 安装或从 0.5 升级
+## 1. 安装或升级现有插件
 
 在 Windows 的 PowerShell 中，从仓库根目录执行。使用全新的专用虚拟环境，避免把其他 Python 项目的依赖或本地修改带入插件。已有本项目专用的 .venv 可以复用。确保用户目录可用，且命令行能找到 `codex.exe`。
 
@@ -24,9 +24,11 @@ codex plugin list -m bcu-local --json
 ```
 
 - **首次安装**默认使用空写入清单和关闭的截图开关。先从应用路由、窗口结构、音频会话等只读查询开始。
-- **从 0.5 升级**会核对本地市场、缓存、清单摘要和配置来源。通过官方 CLI 更新，保留旧权限、规则路径和工作目录。新增的动作不会加入旧授权。重复执行相同版本和策略会复查已安装版本。
+- **从 1.0.0 或 0.5.0 升级**会核对本地市场、缓存、清单摘要和配置来源。通过官方 CLI 更新，保留旧权限、规则路径和工作目录。新增的动作不会加入旧授权。重复执行相同版本和策略会复查已安装版本。
 - **从更早的受管独立服务迁移**需要使用原项目路径及原 .venv。迁移会备份配置和旧 Skill，移除原有的 BCU 独立注册。手动维护的同名服务、不同来源或已修改的缓存需要先核实，安装器不会猜测来源。
 - 检查使用独立的 Codex app-server，不创建聊天。已打开的对话可能继续使用之前的工具列表。调用 `bcu_capabilities` 查看当前会话实际版本。请勿重复注册同名独立 MCP。
+
+开发时如需将同版本已审查的源码修订部署到原有受管插件，可用 `& $py scripts\install_plugin.py --refresh` 先预演，核对后追加 `--apply`。仅限同一版本和完全相同的既有权限，不能与 `--policy` 合用。完整性检查、备份和失败回退照常执行。
 
 ## 2. 明确设置所需权限
 
@@ -61,6 +63,8 @@ codex plugin list -m bcu-local --json
 
 路径使用本机绝对路径。外部规则文件必须已存在。默认规则目录首次创建空表，添加动作名不会自动生成访问目标的授权。仅给经过验证的程序和控件配置规则。见[自绘控件](ownerdraw.md)、[富文本](richtext.md)、[打包 Electron](chromium.md)、[独立视口](viewport.md)。
 
+使用 [Codex 主输入框](codex-input.md)时，可独立选择 `codex.fill`、`codex.append`、`codex.edit`、`codex.delete`。可以参考[仅草稿示例](../examples/codex-drafts-only.json)，该示例会替换整个窗口动作清单。仅在确有提交需求时另加 `codex.submit`。提交将触发新任务，必须核对用户对指定对话和完整正文的明确发送指令。指定播放器复用已有五项媒体权限。
+
 ## 3. 文件、备份与恢复
 
 未设置 `CODEX_HOME` 时默认使用用户目录下的 `.codex`。下表均为相对于它的路径。
@@ -68,7 +72,7 @@ codex plugin list -m bcu-local --json
 | 路径 | 内容 |
 | --- | --- |
 | `bcu-local-marketplace` | 本机生成的市场源，含绝对路径与私有策略 |
-| `plugins/cache/bcu-local/better-computer-use/1.0.0` | Codex 实际加载的插件，含清单、Skill、工作台和私有依赖目录 |
+| `plugins/cache/bcu-local/better-computer-use/1.1.0` | Codex 实际加载的插件，含清单、Skill、工作台和私有依赖目录 |
 | `bcu-rules` | 9 种各自独立的规则文件，初始无任何授权对象 |
 | `backups/bcu-upgrade-…` | 升级前的配置与原本地市场。初次安装没有旧市场 |
 | `backups/bcu-plugin-…` | 从独立服务迁移时备份的配置和 Skill |
